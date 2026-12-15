@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Used on Android 12+ (API 31+) via android:dataExtractionRules.
+  cloud-backup: restored automatically on a fresh install signed into the
+  same Google account, if the device has "Back up to Google One/Drive"
+  turned on (Settings > System > Backup on the phone).
+  device-transfer: restored when using Android's phone-to-phone transfer.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="FlutterSharedPreferences.xml"/>
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="FlutterSharedPreferences.xml"/>
+    </device-transfer>
+</data-extraction-rules>

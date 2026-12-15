@@ -1,0 +1,177 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'notion_models.dart';
+
+class NotionApiException implements Exception {
+  NotionApiException(this.statusCode, this.message);
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => 'NotionApiException($statusCode): $message';
+}
+
+class NotionService {
+  NotionService({http.Client? client}) : _client = client ?? http.Client();
+
+  final http.Client _client;
+
+  static const _apiVersion = '2022-06-28';
+  static const _base = 'https://api.notion.com/v1';
+
+  /// Fetches every row of [databaseId], following pagination until
+  /// Notion reports no more pages.
+  Future<List<NotionRow>> queryDatabase({
+    required String token,
+    required String databaseId,
+  }) async {
+    final rows = <NotionRow>[];
+    String? cursor;
+    do {
+      final uri = Uri.parse('$_base/databases/$databaseId/query');
+      final response = await _client.post(
+        uri,
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Notion-Version': _apiVersion,
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(<String, dynamic>{
+          'page_size': 100,
+          'start_cursor': cursor,
+        }),
+      );
+      if (response.statusCode != 200) {
+        throw NotionApiException(response.statusCode, _extractError(response.body));
+      }
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final results = decoded['results'] as List? ?? const [];
+      for (final r in results) {
+        rows.add(_parseRow(r as Map<String, dynamic>));
+      }
+      final hasMore = decoded['has_more'] as bool? ?? false;
+      cursor = hasMore ? decoded['next_cursor'] as String? : null;
+    } while (cursor != null);
+    return rows;
+  }
+
+  String _extractError(String body) {
+    try {
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      return decoded['message'] as String? ?? body;
+    } catch (_) {
+      return body;
+    }
+  }
+
+  NotionRow _parseRow(Map<String, dynamic> page) {
+    final props = <String, dynamic>{};
+    final rawProps = page['properties'] as Map<String, dynamic>? ?? {};
+    for (final entry in rawProps.entries) {
+      props[entry.key] = _parsePropertyValue(entry.value as Map<String, dynamic>);
+    }
+    return NotionRow(
+      pageId: page['id'] as String? ?? '',
+      pageUrl: page['url'] as String? ?? '',
+      properties: props,
+      lastEdited: DateTime.tryParse(page['last_edited_time'] as String? ?? ''),
+    );
+  }
+
+  dynamic _parsePropertyValue(Map<String, dynamic> prop) {
+    final type = prop['type'] as String?;
+    switch (type) {
+      case 'title':
+        return _richTextToString(prop['title'] as List?);
+      case 'rich_text':
+        return _richTextToString(prop['rich_text'] as List?);
+      case 'select':
+        final select = prop['select'] as Map<String, dynamic>?;
+        return select?['name'] as String?;
+      case 'status':
+        final status = prop['status'] as Map<String, dynamic>?;
+        return status?['name'] as String?;
+      case 'multi_select':
+        final list = prop['multi_select'] as List? ?? const [];
+        return list
+            .map((e) => (e as Map<String, dynamic>)['name'] as String?)
+            .whereType<String>()
+            .toList();
+      case 'number':
+        return prop['number'];
+      case 'checkbox':
+        return prop['checkbox'];
+      case 'url':
+        return prop['url'];
+      case 'date':
+        final date = prop['date'] as Map<String, dynamic>?;
+        return date?['start'] as String?;
+      case 'formula':
+        final formula = prop['formula'] as Map<String, dynamic>?;
+        final formulaType = formula?['type'] as String?;
+        return formulaType == null ? null : formula?[formulaType];
+      default:
+        return null;
+    }
+  }
+
+  String? _richTextToString(List? richText) {
+    if (richText == null || richText.isEmpty) return null;
+    final buffer = StringBuffer();
+    for (final item in richText) {
+      final map = item as Map<String, dynamic>;
+      buffer.write(map['plain_text'] as String? ?? '');
+    }
+    final text = buffer.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  Future<Map<String, String>> retrievePropertyTypes({
+    required String token,
+    required String databaseId,
+  }) async {
+    final uri = Uri.parse('$_base/databases/$databaseId');
+    final response = await _client.get(
+      uri,
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Notion-Version': _apiVersion,
+      },
+    );
+    if (response.statusCode != 200) {
+      throw NotionApiException(response.statusCode, _extractError(response.body));
+    }
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final props = decoded['properties'] as Map<String, dynamic>? ?? {};
+    return {
+      for (final e in props.entries)
+        e.key: ((e.value as Map<String, dynamic>)['type'] as String?) ?? 'unknown',
+    };
+  }
+
+  /// Updates only the given properties on an existing page. Does not send page body/HTML.
+  Future<void> updatePageProperties({
+    required String token,
+    required String pageId,
+    required Map<String, dynamic> properties,
+  }) async {
+    final uri = Uri.parse('$_base/pages/$pageId');
+    final response = await _client.patch(
+      uri,
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Notion-Version': _apiVersion,
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'properties': properties}),
+    );
+    if (response.statusCode != 200) {
+      throw NotionApiException(response.statusCode, _extractError(response.body));
+    }
+  }
+
+  void dispose() => _client.close();
+}

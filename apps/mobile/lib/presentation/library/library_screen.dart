@@ -1,0 +1,213 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/di/providers.dart';
+import '../../domain/models/enums.dart';
+import '../../domain/models/story.dart';
+import '../widgets/story_card.dart';
+import 'add_story_sheet.dart';
+import 'cover_repair_dialog.dart';
+import 'story_detail_screen.dart';
+
+class LibraryScreen extends ConsumerStatefulWidget {
+  const LibraryScreen({super.key});
+
+  @override
+  ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  String? _notionFilter;
+  StoryStatus? _statusFilter;
+  String _query = '';
+
+  Future<void> _openAllReadingInChrome(BuildContext context, List<Story> stories) async {
+    final targets = stories
+        .where((s) => s.status == StoryStatus.reading && s.sourceUrl != null)
+        .toList();
+    final missingUrl =
+        stories.where((s) => s.status == StoryStatus.reading && s.sourceUrl == null).length;
+
+    if (targets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            missingUrl > 0
+                ? 'Không có link để mở ($missingUrl bộ đang đọc chưa có Source URL).'
+                : 'Không có bộ nào đang đọc.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    var opened = 0;
+    for (final story in targets) {
+      final uri = Uri.tryParse(story.sourceUrl!);
+      if (uri == null) continue;
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (ok) opened++;
+      // Small delay so Android/Chrome reliably opens each link as its own
+      // tab instead of dropping rapid back-to-back launch intents.
+      await Future.delayed(const Duration(milliseconds: 400));
+    }
+
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Đã mở $opened/${targets.length} bộ trong Chrome'
+            '${missingUrl > 0 ? ' ($missingUrl bộ khác chưa có link).' : '.'}',
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stories = ref.watch(storiesProvider).valueOrNull ?? const <Story>[];
+
+    // Built from whatever is actually in the library — nothing hard-coded —
+    // so it reflects the user's own Notion categories, however many exist.
+    final notionLabels = <String>{
+      for (final s in stories)
+        if ((s.customStatusLabel ?? '').trim().isNotEmpty) s.customStatusLabel!.trim(),
+    }.toList()
+      ..sort();
+
+    final normalizedQuery = _query.trim().toLowerCase();
+    final filtered = stories.where((story) {
+      final matchesFilter = _notionFilter == null || story.customStatusLabel == _notionFilter;
+      final matchesStatus = _statusFilter == null || story.status == _statusFilter;
+      final matchesQuery = normalizedQuery.isEmpty ||
+          story.title.toLowerCase().contains(normalizedQuery) ||
+          (story.author ?? '').toLowerCase().contains(normalizedQuery) ||
+          (story.customStatusLabel ?? '').toLowerCase().contains(normalizedQuery);
+      return matchesFilter && matchesStatus && matchesQuery;
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Thư viện'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.image_search),
+            tooltip: 'Tìm lại ảnh bìa (AI)',
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => const CoverRepairDialog(),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.open_in_browser),
+            tooltip: 'Mở tất cả đang đọc trong Chrome',
+            onPressed: () => _openAllReadingInChrome(context, stories),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          builder: (_) => const AddStorySheet(),
+        ),
+        icon: const Icon(Icons.add),
+        label: const Text('Thêm truyện'),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: TextField(
+              onChanged: (value) => setState(() => _query = value),
+              decoration: InputDecoration(
+                hintText: 'Tìm bộ truyện...',
+                prefixIcon: const Icon(Icons.search),
+                filled: true,
+                fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              ),
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Row(
+              children: [
+                FilterChip(
+                  label: const Text('Tất cả'),
+                  selected: _statusFilter == null,
+                  onSelected: (_) => setState(() => _statusFilter = null),
+                ),
+                const SizedBox(width: 8),
+                ...StoryStatus.values.map(
+                  (status) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FilterChip(
+                      label: Text(status.label),
+                      selected: _statusFilter == status,
+                      onSelected: (_) => setState(() => _statusFilter = status),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (notionLabels.isNotEmpty)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                FilterChip(
+                  label: const Text('Mọi nhãn'),
+                  selected: _notionFilter == null,
+                  onSelected: (_) => setState(() => _notionFilter = null),
+                ),
+                const SizedBox(width: 8),
+                ...notionLabels.map(
+                  (label) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FilterChip(
+                      label: Text(label),
+                      selected: _notionFilter == label,
+                      onSelected: (_) => setState(() => _notionFilter = label),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: filtered.isEmpty
+                ? const Center(child: Text('Thư viện trống. Thêm truyện hoặc dán URL.'))
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 88),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, i) {
+                      final story = filtered[i];
+                      return StoryCard(
+                        story: story,
+                        onTap: () {
+                          ref.read(activeStoryIdProvider.notifier).state = story.id;
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => StoryDetailScreen(storyId: story.id),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}

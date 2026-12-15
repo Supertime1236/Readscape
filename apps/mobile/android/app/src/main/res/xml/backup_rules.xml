@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Used on Android 11 and below (API < 31) via android:fullBackupContent.
+  Only the app's shared_preferences are included, so the (potentially large)
+  reading library database is never backed up, only small settings like the
+  Notion token/config.
+-->
+<full-backup-content>
+    <include domain="sharedpref" path="FlutterSharedPreferences.xml"/>
+</full-backup-content>

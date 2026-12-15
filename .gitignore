@@ -1,0 +1,16 @@
+.dart_tool/
+.idea/
+.vscode/
+*.iml
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+apps/mobile/.dart_tool/
+apps/mobile/build/
+apps/chrome-extension/node_modules/
+apps/chrome-extension/dist/
+*.env
+*.env.*
+!*.env.example
+.DS_Store
+Thumbs.db

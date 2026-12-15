@@ -1,0 +1,39 @@
+name: bl_reading_manager
+description: Local-first BL reading manager.
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  drift: ^2.28.2
+  drift_flutter: ^0.2.7
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  uuid: ^4.5.1
+  intl: ^0.20.2
+  url_launcher: ^6.3.2
+  app_links: ^6.4.0
+  share_plus: ^11.0.0
+  collection: ^1.19.1
+  receive_sharing_intent: ^1.8.1
+  http: ^1.2.2
+  shared_preferences: ^2.3.3
+  cached_network_image: ^3.4.1
+  flutter_local_notifications: ^18.0.1
+  webview_flutter: ^4.10.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  drift_dev: ^2.28.3
+  build_runner: ^2.4.15
+
+flutter:
+  uses-material-design: true

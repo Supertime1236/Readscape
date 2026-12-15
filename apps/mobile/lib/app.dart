@@ -1,0 +1,91 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
+
+import 'presentation/incoming/incoming_url.dart';
+import 'presentation/library/add_story_sheet.dart';
+import 'presentation/shell.dart';
+import 'presentation/theme.dart';
+
+class BlReaderApp extends ConsumerStatefulWidget {
+  const BlReaderApp({super.key});
+
+  @override
+  ConsumerState<BlReaderApp> createState() => _BlReaderAppState();
+}
+
+class _BlReaderAppState extends ConsumerState<BlReaderApp> {
+  final _nav = GlobalKey<NavigatorState>();
+  StreamSubscription<Uri>? _links;
+  StreamSubscription<List<SharedMediaFile>>? _shares;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenIncoming();
+  }
+
+  Future<void> _listenIncoming() async {
+    final appLinks = AppLinks();
+    try {
+      final initial = await appLinks.getInitialLink();
+      if (initial != null) _handleUri(initial);
+    } catch (_) {}
+    _links = appLinks.uriLinkStream.listen(_handleUri);
+
+    try {
+      final shared = await ReceiveSharingIntent.instance.getInitialMedia();
+      _handleShared(shared);
+      _shares = ReceiveSharingIntent.instance.getMediaStream().listen(_handleShared);
+    } catch (_) {
+      // Plugin may be unavailable on web.
+    }
+  }
+
+  void _handleShared(List<SharedMediaFile> files) {
+    for (final file in files) {
+      final incoming = parseIncomingPayload(file.path) ??
+          parseIncomingPayload(file.message ?? '') ??
+          parseIncomingPayload(file.toString());
+      if (incoming != null) {
+        _openIncoming(incoming);
+        break;
+      }
+    }
+  }
+
+  void _handleUri(Uri uri) {
+    final incoming = parseIncomingPayload(uri.toString());
+    if (incoming != null) _openIncoming(incoming);
+  }
+
+  void _openIncoming(IncomingUrl incoming) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _nav.currentContext;
+      if (ctx == null) return;
+      openAddStoryFromIncoming(ctx, incoming);
+    });
+  }
+
+  @override
+  void dispose() {
+    _links?.cancel();
+    _shares?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      navigatorKey: _nav,
+      title: 'BL Reader',
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(brightness: Brightness.light),
+      darkTheme: buildAppTheme(brightness: Brightness.dark),
+      home: const AppShell(),
+    );
+  }
+}
