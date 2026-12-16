@@ -84,7 +84,10 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
   @override
   void initState() {
     super.initState();
-    ref.read(activeStoryIdProvider.notifier).state = widget.storyId;
+    // Can't change a provider while the tree is building; do it right after.
+    Future(() {
+      if (mounted) ref.read(activeStoryIdProvider.notifier).state = widget.storyId;
+    });
   }
 
   @override

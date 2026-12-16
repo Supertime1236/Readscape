@@ -36,11 +36,113 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   int? _pendingChapter;
   double _pendingConfidence = 0;
   bool _loading = true;
+  double _progress = 0;
   String? _toast;
   Timer? _timer;
   int _seconds = 0;
 
   static const _autoApplyThreshold = 0.8;
+
+  late final StateController<bool> _browserActive;
+
+  // Sites the main frame may navigate to. Seeded with the story's own site.
+  // Anything else (ad redirects, popups, intent:// links) is blocked.
+  final _allowedSites = <String>{};
+
+  // Blocked main-frame requests, by host (latest URL wins). Shown from the
+  // shield icon in the app bar.
+  final _blocked = <String, Uri>{};
+
+  /// Registrable domain: m.site.com -> site.com, x.site.co.uk -> site.co.uk.
+  static String _siteOf(String host) {
+    final parts = host.toLowerCase().split('.');
+    if (parts.length <= 2) return host.toLowerCase();
+    final secondLevel = parts[parts.length - 2].length <= 3 && parts.last.length <= 2;
+    return parts.sublist(parts.length - (secondLevel ? 3 : 2)).join('.');
+  }
+
+  void _showBlocked() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          void change(VoidCallback fn) {
+            setState(fn);
+            setSheet(() {});
+            if (_blocked.isEmpty) Navigator.of(ctx).pop();
+          }
+
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text('Trang muốn chuyển tới', style: Theme.of(ctx).textTheme.titleMedium),
+                      ),
+                      TextButton(
+                        onPressed: () => change(_blocked.clear),
+                        child: const Text('Từ chối hết'),
+                      ),
+                      FilledButton(
+                        onPressed: () => change(() {
+                          _allowedSites.addAll(_blocked.keys.map(_siteOf));
+                          _blocked.clear();
+                        }),
+                        child: const Text('Cho phép hết'),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final e in _blocked.entries.toList())
+                        ListTile(
+                          dense: true,
+                          title: Text(e.key),
+                          subtitle: Text(e.value.toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          trailing: TextButton(
+                            child: const Text('Cho phép'),
+                            onPressed: () {
+                              change(() {
+                                _allowedSites.add(_siteOf(e.key));
+                                _blocked.remove(e.key);
+                              });
+                              _controller.loadRequest(e.value);
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  NavigationDecision _onNavigationRequest(NavigationRequest request) {
+    if (!request.isMainFrame) return NavigationDecision.navigate;
+    final uri = Uri.tryParse(request.url);
+    if (uri == null) return NavigationDecision.prevent;
+    if (uri.scheme == 'about') return NavigationDecision.navigate;
+    // intent://, market://, javascript: ... open other apps or run code.
+    if (uri.scheme != 'http' && uri.scheme != 'https') return NavigationDecision.prevent;
+    if (_allowedSites.isEmpty || _allowedSites.contains(_siteOf(uri.host))) {
+      return NavigationDecision.navigate;
+    }
+    if (mounted && _blocked[uri.host]?.toString() != uri.toString()) {
+      setState(() => _blocked[uri.host] = uri);
+    }
+    return NavigationDecision.prevent;
+  }
 
   @override
   void initState() {
@@ -49,8 +151,14 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
 
     // This tab is now the one in focus — it owns the "currently reading"
     // story and the reading timer until it's closed.
-    ref.read(activeStoryIdProvider.notifier).state = _activeStory.id;
-    ref.read(inAppBrowserActiveProvider.notifier).state = true;
+    // Riverpod forbids changing providers while the tree is building
+    // (initState/dispose), so do it right after.
+    _browserActive = ref.read(inAppBrowserActiveProvider.notifier);
+    Future(() {
+      if (!mounted) return;
+      ref.read(activeStoryIdProvider.notifier).state = _activeStory.id;
+      _browserActive.state = true;
+    });
     ref.read(readingNotificationServiceProvider).init();
 
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -64,13 +172,24 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     });
 
     final startUrl = _activeStory.sourceUrl;
+    final startHost = startUrl == null ? null : Uri.tryParse(startUrl)?.host;
+    if (startHost != null && startHost.isNotEmpty) _allowedSites.add(_siteOf(startHost));
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (url) {
-            if (mounted) setState(() => _loading = true);
+            if (mounted) {
+              setState(() {
+                _loading = true;
+                _progress = 0;
+              });
+            }
           },
+          onProgress: (p) {
+            if (mounted) setState(() => _progress = p / 100);
+          },
+          onNavigationRequest: _onNavigationRequest,
           onPageFinished: (url) => _onUrlChanged(url),
           // Sites that change chapter without a full page load (single-page
           // apps) never fire onPageFinished, so also watch the URL itself.
@@ -88,7 +207,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   @override
   void dispose() {
     _timer?.cancel();
-    ref.read(inAppBrowserActiveProvider.notifier).state = false;
+    Future(() => _browserActive.state = false);
     ref.read(readingNotificationServiceProvider).cancel();
     super.dispose();
   }
@@ -194,12 +313,32 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // Slim bar: more room for the page.
       appBar: AppBar(
-        title: Text(_activeStory.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        toolbarHeight: 40,
+        leadingWidth: 44,
+        titleSpacing: 0,
+        title: Text(
+          _activeStory.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
         actions: [
+          if (_blocked.isNotEmpty)
+            IconButton(
+              tooltip: 'Trang bị chặn',
+              visualDensity: VisualDensity.compact,
+              icon: Badge(
+                label: Text('${_blocked.length}'),
+                child: const Icon(Icons.shield_outlined, size: 20),
+              ),
+              onPressed: _showBlocked,
+            ),
           IconButton(
             tooltip: 'Mở bằng Chrome ngoài',
-            icon: const Icon(Icons.open_in_browser),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.open_in_browser, size: 20),
             onPressed: _currentUrl == null
                 ? null
                 : () => launchUrl(Uri.parse(_currentUrl!), mode: LaunchMode.externalApplication),
@@ -208,7 +347,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       ),
       body: Column(
         children: [
-          if (_loading) const LinearProgressIndicator(minHeight: 2),
+          if (_loading)
+            LinearProgressIndicator(value: _progress == 0 ? null : _progress, minHeight: 3),
           if (_toast != null)
             Material(
               color: Theme.of(context).colorScheme.secondaryContainer,
