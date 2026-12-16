@@ -6,6 +6,7 @@ import '../../application/notion_two_way_sync.dart';
 import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
+import '../reading/open_reading_tab.dart';
 import '../widgets/story_card.dart';
 import 'add_story_sheet.dart';
 import 'cover_repair_dialog.dart';
@@ -219,6 +220,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       final story = filtered[i];
                       return StoryCard(
                         story: story,
+                        onOpenTab: () => openReadingTab(context, story),
                         onTap: () {
                           ref.read(activeStoryIdProvider.notifier).state = story.id;
                           Navigator.of(context).push(

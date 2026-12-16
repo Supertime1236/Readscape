@@ -72,6 +72,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
             if (mounted) setState(() => _loading = true);
           },
           onPageFinished: (url) => _onUrlChanged(url),
+          // Sites that change chapter without a full page load (single-page
+          // apps) never fire onPageFinished, so also watch the URL itself.
+          onUrlChange: (change) {
+            final url = change.url;
+            if (url != null && url != _currentUrl) _onUrlChanged(url);
+          },
         ),
       );
     if (startUrl != null) {
