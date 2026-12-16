@@ -68,6 +68,8 @@ class _Candidate {
     this.personality,
     this.relationships,
     this.description,
+    this.age,
+    this.appearance,
     this.firstAppearance,
     this.imageUrl,
   });
@@ -78,6 +80,8 @@ class _Candidate {
   final String? personality;
   final String? relationships;
   final String? description;
+  final String? age;
+  final String? appearance;
   final int? firstAppearance;
   final String? imageUrl;
 }
@@ -285,6 +289,8 @@ class CharacterGenerator {
       personality: c.personality,
       relationships: c.relationships,
       description: c.description ?? match?.description,
+      age: c.age,
+      appearance: c.appearance,
       firstAppearance: c.firstAppearance,
       imageUrl: match?.imageUrl,
     );
@@ -317,6 +323,8 @@ class CharacterGenerator {
             personality: cand.personality,
             relationships: cand.relationships,
             description: cand.description,
+            age: cand.age,
+            appearance: cand.appearance,
             firstAppearance: cand.firstAppearance,
             imageUrl: cand.imageUrl,
           ),
@@ -332,6 +340,8 @@ class CharacterGenerator {
         if (_blank(match.personality) && cand.personality != null) 'personality',
         if (_blank(match.relationships) && cand.relationships != null) 'relationships',
         if (_blank(match.description) && cand.description != null) 'description',
+        if (_blank(match.age) && cand.age != null) 'age',
+        if (_blank(match.appearance) && cand.appearance != null) 'appearance',
         if (_blank(match.imageUrl) && cand.imageUrl != null) 'image',
         if (match.firstAppearance == null && cand.firstAppearance != null) 'first',
       ];
@@ -342,6 +352,8 @@ class CharacterGenerator {
           personality: _blank(match.personality) ? cand.personality : null,
           relationships: _blank(match.relationships) ? cand.relationships : null,
           description: _blank(match.description) ? cand.description : null,
+          age: _blank(match.age) ? cand.age : null,
+          appearance: _blank(match.appearance) ? cand.appearance : null,
           imageUrl: _blank(match.imageUrl) ? cand.imageUrl : null,
           firstAppearance: match.firstAppearance == null ? cand.firstAppearance : null,
         ),

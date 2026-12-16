@@ -213,7 +213,26 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
               child: Icon(_overlayVisible ? Icons.cancel_outlined : Icons.bubble_chart_outlined),
             )
           : null,
-      bottomNavigationBar: NavigationBar(
+      // Floating pill-shaped bar with a bubble around the selected tab.
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(32),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.18),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(32),
+            child: NavigationBar(
+        elevation: 0,
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+        labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
         selectedIndex: index,
         onDestinationSelected: (i) => ref.read(shellTabIndexProvider.notifier).state = i,
         destinations: const [
@@ -243,6 +262,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
             label: 'Cài đặt',
           ),
         ],
+            ),
+          ),
+        ),
       ),
     );
   }

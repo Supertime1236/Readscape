@@ -369,6 +369,9 @@ class DriftCharacterRepository implements CharacterRepository {
                   role: r.role,
                   personality: r.personality,
                   description: r.description,
+                  age: r.age,
+                  appearance: r.appearance,
+                  notes: r.notes,
                 ),
               )
               .toList(),
@@ -390,6 +393,9 @@ class DriftCharacterRepository implements CharacterRepository {
             role: Value(character.role),
             personality: Value(character.personality),
             description: Value(character.description),
+            age: Value(character.age),
+            appearance: Value(character.appearance),
+            notes: Value(character.notes),
           ),
         );
   }

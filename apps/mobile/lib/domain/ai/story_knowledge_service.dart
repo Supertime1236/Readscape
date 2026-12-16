@@ -11,6 +11,8 @@ class AICharacter {
     this.personality,
     this.relationships,
     this.description,
+    this.age,
+    this.appearance,
     this.firstAppearance,
   });
 
@@ -22,6 +24,8 @@ class AICharacter {
   final String? personality;
   final String? relationships;
   final String? description;
+  final String? age;
+  final String? appearance;
   final int? firstAppearance;
 }
 
@@ -135,7 +139,9 @@ class StoryKnowledgeService {
           '"minor" (phụ khác)')
       ..writeln('- "personality": tính cách, 1-3 câu')
       ..writeln('- "relationships": mối quan hệ với các nhân vật khác, nêu rõ TÊN từng người')
-      ..writeln('- "description": ngoại hình / xuất thân / vai trò trong truyện, ngắn gọn')
+      ..writeln('- "description": xuất thân / vai trò trong truyện, tối đa 2 câu')
+      ..writeln('- "age": tuổi (có thể là khoảng, ví dụ "28" hoặc "khoảng 30"), không biết thì null')
+      ..writeln('- "appearance": ngoại hình, 1-2 câu')
       ..writeln('- "firstAppearance": số chapter xuất hiện đầu tiên nếu bạn biết, không thì null')
       ..writeln()
       ..writeln('Định dạng:')
@@ -169,6 +175,8 @@ class StoryKnowledgeService {
           personality: _text(raw['personality']),
           relationships: _text(raw['relationships']),
           description: _text(raw['description']),
+          age: _text(raw['age'] is num ? '${raw['age']}' : raw['age']),
+          appearance: _text(raw['appearance']),
           firstAppearance: (raw['firstAppearance'] as num?)?.toInt(),
         ),
       );

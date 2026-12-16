@@ -25,11 +25,16 @@ class StoryCard extends StatelessWidget {
     ].join(' ');
 
     return Card(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: ListTile(
         onTap: onTap,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         leading: StoryAvatar(story: story),
-        title: Text(story.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          story.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Wrap(
@@ -54,7 +59,7 @@ class StoryCard extends StatelessWidget {
                 icon: const Icon(Icons.tab),
                 onPressed: onOpenTab,
               ),
-            if (story.favorite) const Icon(Icons.favorite, size: 18),
+            if (story.favorite) const Icon(Icons.favorite, size: 18, color: Color(0xFFFF4D8D)),
           ],
         ),
       ),

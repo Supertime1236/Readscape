@@ -32,6 +32,11 @@ class AniListCharacterResult {
       };
 }
 
+/// AniList serves a grey "NO IMAGE" picture (.../default.jpg) for characters
+/// without a portrait. Treat it as "no image" so the initials show instead.
+String? realImage(String? url) =>
+    (url == null || url.isEmpty || url.contains('default.jpg')) ? null : url;
+
 /// Free, no-API-key client for AniList (anime/manga metadata, including a
 /// lot of Korean/Chinese manhwa/manhua). Coverage is best-effort: obscure
 /// or purely-webtoon-only titles may return nothing.
@@ -70,6 +75,28 @@ class AniListService {
     return results;
   }
 
+  /// Character portraits matching [query], for the avatar picker.
+  Future<List<({String name, String url})>> searchCharacterImages(String query) async {
+    const gql = r'''
+      query ($search: String) {
+        Page(perPage: 24) {
+          characters(search: $search) {
+            name { full }
+            image { large medium }
+          }
+        }
+      }
+    ''';
+    final data = await _post(gql, {'search': query});
+    final list = (data?['Page']?['characters'] as List?) ?? const [];
+    return [
+      for (final c in list)
+        if (realImage((c['image']?['large'] as String?) ?? (c['image']?['medium'] as String?))
+            case final url?)
+          (name: (c['name']?['full'] as String?) ?? '', url: url),
+    ];
+  }
+
   /// Main + supporting characters AniList has on file for the manga
   /// matching [title] (first search result only).
   Future<List<AniListCharacterResult>> findCharacters(String title) async {
@@ -98,7 +125,7 @@ class AniListService {
       return AniListCharacterResult(
         name: (node['name']?['full'] as String?) ?? 'Unknown',
         role: (edge['role'] as String?) ?? 'BACKGROUND',
-        imageUrl: node['image']?['medium'] as String?,
+        imageUrl: realImage(node['image']?['medium'] as String?),
         description: rawDesc == null
             ? null
             : (rawDesc.length > 280 ? '${rawDesc.substring(0, 280)}…' : rawDesc),
@@ -230,7 +257,7 @@ class AniListService {
             'SUPPORTING' => 'supporting',
             _ => 'minor',
           },
-          imageUrl: (image?['large'] as String?) ?? (image?['medium'] as String?),
+          imageUrl: realImage((image?['large'] as String?) ?? (image?['medium'] as String?)),
           description: _cleanDescription(node['description'] as String?),
         ),
       );

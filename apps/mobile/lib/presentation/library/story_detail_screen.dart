@@ -13,8 +13,10 @@ import '../../domain/models/story.dart';
 import '../../domain/services/anilist_service.dart';
 import '../../domain/services/sync_conflict_resolver.dart';
 import '../widgets/ai_assistant_panel.dart';
+import '../widgets/character_avatar.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/story_avatar.dart';
+import 'character_profile_screen.dart';
 import 'cover_picker_screen.dart';
 
 List<String> extractCharacterNamesFromAi(String rawText) {
@@ -545,6 +547,7 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
       groups[key]!.add(c);
     }
     final widgets = <Widget>[];
+    final ids = [for (final key in order) for (final c in groups[key]!) c.id];
     for (final key in order) {
       final items = groups[key]!;
       if (items.isEmpty) continue;
@@ -564,8 +567,15 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
         widgets.add(
           _CharacterTile(
             character: c,
-            onTap: () => _editCharacter(c),
-            onDelete: () => _deleteCharacter(c),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => CharacterProfileScreen(
+                  storyId: c.storyId,
+                  ids: ids,
+                  initialIndex: ids.indexOf(c.id),
+                ),
+              ),
+            ),
           ),
         );
       }
@@ -590,45 +600,6 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
             lastSeenChapter: story.lastReadChapter,
           ),
         );
-  }
-
-  Future<void> _editCharacter(StoryCharacter c) async {
-    final result = await _showCharacterEditor(existing: c);
-    if (result == null) return;
-    // Rebuilt from scratch (not copyWith) so a field you cleared in the
-    // dialog is really cleared.
-    await ref.read(characterRepositoryProvider).upsert(
-          StoryCharacter(
-            id: c.id,
-            storyId: c.storyId,
-            name: result.name,
-            role: result.role,
-            personality: result.personality,
-            relationships: result.relationships,
-            description: result.description,
-            imageUrl: result.imageUrl,
-            importantEvents: c.importantEvents,
-            firstAppearance: c.firstAppearance,
-            lastSeenChapter: c.lastSeenChapter,
-          ),
-        );
-  }
-
-  Future<void> _deleteCharacter(StoryCharacter c) async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Xoá nhân vật?'),
-        content: Text('Xoá "${c.name}" khỏi danh sách.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xoá')),
-        ],
-      ),
-    );
-    if (confirm == true) {
-      await ref.read(characterRepositoryProvider).delete(c.id);
-    }
   }
 
   Future<_CharacterEditResult?> _showCharacterEditor({StoryCharacter? existing}) {
@@ -749,70 +720,55 @@ class _CharacterEditResult {
 }
 
 class _CharacterTile extends StatelessWidget {
-  const _CharacterTile({required this.character, required this.onTap, required this.onDelete});
+  const _CharacterTile({required this.character, required this.onTap});
 
   final StoryCharacter character;
   final VoidCallback onTap;
-  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = character;
-    final relationships = _cleanRelationships(c.relationships);
     final description = c.description ?? c.importantEvents;
-    final initial = c.name.trim().isEmpty ? '?' : c.name.trim().characters.first.toUpperCase();
 
-    Widget line(String label, String text, {int maxLines = 3}) => Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: '$label: ',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                TextSpan(text: text),
-              ],
-            ),
-            maxLines: maxLines,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall,
-          ),
-        );
-
+    // At most 3 lines in total; everything else is in the profile.
     return ListTile(
       contentPadding: EdgeInsets.zero,
       onTap: onTap,
       isThreeLine: true,
-      leading: CircleAvatar(
-        radius: 26,
-        backgroundImage: c.imageUrl != null ? CachedNetworkImageProvider(c.imageUrl!) : null,
-        child: c.imageUrl == null ? Text(initial) : null,
-      ),
+      leading: CharacterAvatar(name: c.name, imageUrl: c.imageUrl),
       title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (c.personality != null) line('Tính cách', c.personality!),
-          if (relationships != null) line('Quan hệ', relationships),
+          if (c.personality != null)
+            Text.rich(
+              TextSpan(
+                children: [
+                  const TextSpan(
+                    text: 'Tính cách: ',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  TextSpan(text: c.personality),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
           if (description != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                 description,
-                maxLines: 3,
+                maxLines: c.personality != null ? 2 : 3,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall,
               ),
             ),
-          if (c.firstAppearance != null) line('Xuất hiện', 'chap ${c.firstAppearance}', maxLines: 1),
         ],
       ),
-      trailing: IconButton(
-        icon: const Icon(Icons.delete_outline, size: 20),
-        onPressed: onDelete,
-      ),
+      trailing: const Icon(Icons.chevron_right),
     );
   }
 }

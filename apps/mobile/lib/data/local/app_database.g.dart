@@ -3487,6 +3487,35 @@ class $CharactersTable extends Characters
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _ageMeta = const VerificationMeta('age');
+  @override
+  late final GeneratedColumn<String> age = GeneratedColumn<String>(
+    'age',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _appearanceMeta = const VerificationMeta(
+    'appearance',
+  );
+  @override
+  late final GeneratedColumn<String> appearance = GeneratedColumn<String>(
+    'appearance',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _notesMeta = const VerificationMeta('notes');
+  @override
+  late final GeneratedColumn<String> notes = GeneratedColumn<String>(
+    'notes',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -3500,6 +3529,9 @@ class $CharactersTable extends Characters
     role,
     personality,
     description,
+    age,
+    appearance,
+    notes,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3600,6 +3632,24 @@ class $CharactersTable extends Characters
         ),
       );
     }
+    if (data.containsKey('age')) {
+      context.handle(
+        _ageMeta,
+        age.isAcceptableOrUnknown(data['age']!, _ageMeta),
+      );
+    }
+    if (data.containsKey('appearance')) {
+      context.handle(
+        _appearanceMeta,
+        appearance.isAcceptableOrUnknown(data['appearance']!, _appearanceMeta),
+      );
+    }
+    if (data.containsKey('notes')) {
+      context.handle(
+        _notesMeta,
+        notes.isAcceptableOrUnknown(data['notes']!, _notesMeta),
+      );
+    }
     return context;
   }
 
@@ -3653,6 +3703,18 @@ class $CharactersTable extends Characters
         DriftSqlType.string,
         data['${effectivePrefix}description'],
       ),
+      age: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}age'],
+      ),
+      appearance: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}appearance'],
+      ),
+      notes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notes'],
+      ),
     );
   }
 
@@ -3674,6 +3736,9 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
   final String? role;
   final String? personality;
   final String? description;
+  final String? age;
+  final String? appearance;
+  final String? notes;
   const CharacterRow({
     required this.id,
     required this.storyId,
@@ -3686,6 +3751,9 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
     this.role,
     this.personality,
     this.description,
+    this.age,
+    this.appearance,
+    this.notes,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3717,6 +3785,15 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
     if (!nullToAbsent || description != null) {
       map['description'] = Variable<String>(description);
     }
+    if (!nullToAbsent || age != null) {
+      map['age'] = Variable<String>(age);
+    }
+    if (!nullToAbsent || appearance != null) {
+      map['appearance'] = Variable<String>(appearance);
+    }
+    if (!nullToAbsent || notes != null) {
+      map['notes'] = Variable<String>(notes);
+    }
     return map;
   }
 
@@ -3747,6 +3824,13 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
       description: description == null && nullToAbsent
           ? const Value.absent()
           : Value(description),
+      age: age == null && nullToAbsent ? const Value.absent() : Value(age),
+      appearance: appearance == null && nullToAbsent
+          ? const Value.absent()
+          : Value(appearance),
+      notes: notes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notes),
     );
   }
 
@@ -3767,6 +3851,9 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
       role: serializer.fromJson<String?>(json['role']),
       personality: serializer.fromJson<String?>(json['personality']),
       description: serializer.fromJson<String?>(json['description']),
+      age: serializer.fromJson<String?>(json['age']),
+      appearance: serializer.fromJson<String?>(json['appearance']),
+      notes: serializer.fromJson<String?>(json['notes']),
     );
   }
   @override
@@ -3784,6 +3871,9 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
       'role': serializer.toJson<String?>(role),
       'personality': serializer.toJson<String?>(personality),
       'description': serializer.toJson<String?>(description),
+      'age': serializer.toJson<String?>(age),
+      'appearance': serializer.toJson<String?>(appearance),
+      'notes': serializer.toJson<String?>(notes),
     };
   }
 
@@ -3799,6 +3889,9 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
     Value<String?> role = const Value.absent(),
     Value<String?> personality = const Value.absent(),
     Value<String?> description = const Value.absent(),
+    Value<String?> age = const Value.absent(),
+    Value<String?> appearance = const Value.absent(),
+    Value<String?> notes = const Value.absent(),
   }) => CharacterRow(
     id: id ?? this.id,
     storyId: storyId ?? this.storyId,
@@ -3819,6 +3912,9 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
     role: role.present ? role.value : this.role,
     personality: personality.present ? personality.value : this.personality,
     description: description.present ? description.value : this.description,
+    age: age.present ? age.value : this.age,
+    appearance: appearance.present ? appearance.value : this.appearance,
+    notes: notes.present ? notes.value : this.notes,
   );
   CharacterRow copyWithCompanion(CharactersCompanion data) {
     return CharacterRow(
@@ -3845,6 +3941,11 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
       description: data.description.present
           ? data.description.value
           : this.description,
+      age: data.age.present ? data.age.value : this.age,
+      appearance: data.appearance.present
+          ? data.appearance.value
+          : this.appearance,
+      notes: data.notes.present ? data.notes.value : this.notes,
     );
   }
 
@@ -3861,7 +3962,10 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
           ..write('imageUrl: $imageUrl, ')
           ..write('role: $role, ')
           ..write('personality: $personality, ')
-          ..write('description: $description')
+          ..write('description: $description, ')
+          ..write('age: $age, ')
+          ..write('appearance: $appearance, ')
+          ..write('notes: $notes')
           ..write(')'))
         .toString();
   }
@@ -3879,6 +3983,9 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
     role,
     personality,
     description,
+    age,
+    appearance,
+    notes,
   );
   @override
   bool operator ==(Object other) =>
@@ -3894,7 +4001,10 @@ class CharacterRow extends DataClass implements Insertable<CharacterRow> {
           other.imageUrl == this.imageUrl &&
           other.role == this.role &&
           other.personality == this.personality &&
-          other.description == this.description);
+          other.description == this.description &&
+          other.age == this.age &&
+          other.appearance == this.appearance &&
+          other.notes == this.notes);
 }
 
 class CharactersCompanion extends UpdateCompanion<CharacterRow> {
@@ -3909,6 +4019,9 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
   final Value<String?> role;
   final Value<String?> personality;
   final Value<String?> description;
+  final Value<String?> age;
+  final Value<String?> appearance;
+  final Value<String?> notes;
   final Value<int> rowid;
   const CharactersCompanion({
     this.id = const Value.absent(),
@@ -3922,6 +4035,9 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
     this.role = const Value.absent(),
     this.personality = const Value.absent(),
     this.description = const Value.absent(),
+    this.age = const Value.absent(),
+    this.appearance = const Value.absent(),
+    this.notes = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CharactersCompanion.insert({
@@ -3936,6 +4052,9 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
     this.role = const Value.absent(),
     this.personality = const Value.absent(),
     this.description = const Value.absent(),
+    this.age = const Value.absent(),
+    this.appearance = const Value.absent(),
+    this.notes = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        storyId = Value(storyId),
@@ -3952,6 +4071,9 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
     Expression<String>? role,
     Expression<String>? personality,
     Expression<String>? description,
+    Expression<String>? age,
+    Expression<String>? appearance,
+    Expression<String>? notes,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -3966,6 +4088,9 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
       if (role != null) 'role': role,
       if (personality != null) 'personality': personality,
       if (description != null) 'description': description,
+      if (age != null) 'age': age,
+      if (appearance != null) 'appearance': appearance,
+      if (notes != null) 'notes': notes,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -3982,6 +4107,9 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
     Value<String?>? role,
     Value<String?>? personality,
     Value<String?>? description,
+    Value<String?>? age,
+    Value<String?>? appearance,
+    Value<String?>? notes,
     Value<int>? rowid,
   }) {
     return CharactersCompanion(
@@ -3996,6 +4124,9 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
       role: role ?? this.role,
       personality: personality ?? this.personality,
       description: description ?? this.description,
+      age: age ?? this.age,
+      appearance: appearance ?? this.appearance,
+      notes: notes ?? this.notes,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4036,6 +4167,15 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
     if (description.present) {
       map['description'] = Variable<String>(description.value);
     }
+    if (age.present) {
+      map['age'] = Variable<String>(age.value);
+    }
+    if (appearance.present) {
+      map['appearance'] = Variable<String>(appearance.value);
+    }
+    if (notes.present) {
+      map['notes'] = Variable<String>(notes.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4056,6 +4196,9 @@ class CharactersCompanion extends UpdateCompanion<CharacterRow> {
           ..write('role: $role, ')
           ..write('personality: $personality, ')
           ..write('description: $description, ')
+          ..write('age: $age, ')
+          ..write('appearance: $appearance, ')
+          ..write('notes: $notes, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -8567,6 +8710,9 @@ typedef $$CharactersTableCreateCompanionBuilder =
       Value<String?> role,
       Value<String?> personality,
       Value<String?> description,
+      Value<String?> age,
+      Value<String?> appearance,
+      Value<String?> notes,
       Value<int> rowid,
     });
 typedef $$CharactersTableUpdateCompanionBuilder =
@@ -8582,6 +8728,9 @@ typedef $$CharactersTableUpdateCompanionBuilder =
       Value<String?> role,
       Value<String?> personality,
       Value<String?> description,
+      Value<String?> age,
+      Value<String?> appearance,
+      Value<String?> notes,
       Value<int> rowid,
     });
 
@@ -8646,6 +8795,21 @@ class $$CharactersTableFilterComposer
 
   ColumnFilters<String> get description => $composableBuilder(
     column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get age => $composableBuilder(
+    column: $table.age,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get appearance => $composableBuilder(
+    column: $table.appearance,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notes => $composableBuilder(
+    column: $table.notes,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -8713,6 +8877,21 @@ class $$CharactersTableOrderingComposer
     column: $table.description,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get age => $composableBuilder(
+    column: $table.age,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get appearance => $composableBuilder(
+    column: $table.appearance,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CharactersTableAnnotationComposer
@@ -8768,6 +8947,17 @@ class $$CharactersTableAnnotationComposer
     column: $table.description,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get age =>
+      $composableBuilder(column: $table.age, builder: (column) => column);
+
+  GeneratedColumn<String> get appearance => $composableBuilder(
+    column: $table.appearance,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get notes =>
+      $composableBuilder(column: $table.notes, builder: (column) => column);
 }
 
 class $$CharactersTableTableManager
@@ -8812,6 +9002,9 @@ class $$CharactersTableTableManager
                 Value<String?> role = const Value.absent(),
                 Value<String?> personality = const Value.absent(),
                 Value<String?> description = const Value.absent(),
+                Value<String?> age = const Value.absent(),
+                Value<String?> appearance = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CharactersCompanion(
                 id: id,
@@ -8825,6 +9018,9 @@ class $$CharactersTableTableManager
                 role: role,
                 personality: personality,
                 description: description,
+                age: age,
+                appearance: appearance,
+                notes: notes,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -8840,6 +9036,9 @@ class $$CharactersTableTableManager
                 Value<String?> role = const Value.absent(),
                 Value<String?> personality = const Value.absent(),
                 Value<String?> description = const Value.absent(),
+                Value<String?> age = const Value.absent(),
+                Value<String?> appearance = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CharactersCompanion.insert(
                 id: id,
@@ -8853,6 +9052,9 @@ class $$CharactersTableTableManager
                 role: role,
                 personality: personality,
                 description: description,
+                age: age,
+                appearance: appearance,
+                notes: notes,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

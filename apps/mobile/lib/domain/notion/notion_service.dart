@@ -41,7 +41,8 @@ class NotionService {
         },
         body: jsonEncode(<String, dynamic>{
           'page_size': 100,
-          'start_cursor': cursor,
+          // Notion rejects an explicit null; omit it on the first page.
+          'start_cursor': ?cursor,
         }),
       );
       if (response.statusCode != 200) {

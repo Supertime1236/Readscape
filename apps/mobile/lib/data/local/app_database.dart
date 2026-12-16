@@ -121,6 +121,9 @@ class Characters extends Table {
   TextColumn get role => text().nullable()();
   TextColumn get personality => text().nullable()();
   TextColumn get description => text().nullable()();
+  TextColumn get age => text().nullable()();
+  TextColumn get appearance => text().nullable()();
+  TextColumn get notes => text().nullable()();
 
   @override
   Set<Column<Object>> get primaryKey => {id};
@@ -233,7 +236,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? e]) : super(e ?? driftDatabase(name: 'bl_reader'));
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   /// Adds [column] to [table] only if the table doesn't already have it.
   Future<void> _addColumnIfMissing(
@@ -276,6 +279,11 @@ class AppDatabase extends _$AppDatabase {
               "UPDATE characters SET role = 'supporting' "
               "WHERE role IS NULL AND relationships = 'Phụ'",
             );
+          }
+          if (from < 11) {
+            await _addColumnIfMissing(m, characters, characters.age);
+            await _addColumnIfMissing(m, characters, characters.appearance);
+            await _addColumnIfMissing(m, characters, characters.notes);
           }
         },
       );

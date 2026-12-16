@@ -154,6 +154,9 @@ class StoryCharacter {
     this.role,
     this.personality,
     this.description,
+    this.age,
+    this.appearance,
+    this.notes,
   });
 
   final String id;
@@ -172,6 +175,11 @@ class StoryCharacter {
   final String? role;
   final String? personality;
   final String? description;
+  final String? age;
+  final String? appearance;
+
+  /// The reader's own notes; never filled by AI.
+  final String? notes;
 
   StoryCharacter copyWith({
     String? name,
@@ -184,6 +192,9 @@ class StoryCharacter {
     String? role,
     String? personality,
     String? description,
+    String? age,
+    String? appearance,
+    String? notes,
   }) {
     return StoryCharacter(
       id: id,
@@ -197,6 +208,9 @@ class StoryCharacter {
       role: role ?? this.role,
       personality: personality ?? this.personality,
       description: description ?? this.description,
+      age: age ?? this.age,
+      appearance: appearance ?? this.appearance,
+      notes: notes ?? this.notes,
     );
   }
 }

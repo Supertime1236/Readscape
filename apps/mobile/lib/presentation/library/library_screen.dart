@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../application/notion_two_way_sync.dart';
 import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
@@ -21,6 +22,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   String? _notionFilter;
   StoryStatus? _statusFilter;
   String _query = '';
+  bool _syncing = false;
+
+  /// Two-way sync with Notion, then the list refreshes by itself (it watches
+  /// the database). Used by the app bar button and pull-to-refresh.
+  Future<void> _syncNotion() async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    final result = await ref.read(notionTwoWaySyncProvider).sync();
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(result.ok ? 'Notion: ${result.summary}' : result.summary)),
+    );
+  }
 
   Future<void> _openAllReadingInChrome(BuildContext context, List<Story> stories) async {
     final targets = stories
@@ -92,6 +107,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       appBar: AppBar(
         title: const Text('Thư viện'),
         actions: [
+          IconButton(
+            tooltip: 'Đồng bộ Notion',
+            onPressed: _syncing ? null : _syncNotion,
+            icon: _syncing
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.sync),
+          ),
           IconButton(
             icon: const Icon(Icons.image_search),
             tooltip: 'Tìm lại ảnh bìa (AI)',
@@ -187,7 +209,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           Expanded(
             child: filtered.isEmpty
                 ? const Center(child: Text('Thư viện trống. Thêm truyện hoặc dán URL.'))
-                : ListView.builder(
+                : RefreshIndicator(
+                    onRefresh: _syncNotion,
+                    child: ListView.builder(
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 88),
                     itemCount: filtered.length,
                     itemBuilder: (context, i) {
@@ -204,6 +229,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         },
                       );
                     },
+                  ),
                   ),
           ),
         ],
