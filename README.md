@@ -1,6 +1,6 @@
-# BL Reading Manager
+# Readscape
 
-Ứng dụng **local-first** để quản lý việc đọc truyện BL: thư viện, chapter hiện tại, giới hạn chapter mỗi ngày, hàng đợi, AI hỗ trợ (không spoiler), đồng bộ sau này giữa Android và PC.
+Ứng dụng **local-first** để quản lý việc đọc truyện : thư viện, chapter hiện tại, giới hạn chapter mỗi ngày, hàng đợi, AI hỗ trợ (không spoiler), đồng bộ sau này giữa Android và PC.
 
 Xem kiến trúc, giới hạn Chrome, và schema: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
