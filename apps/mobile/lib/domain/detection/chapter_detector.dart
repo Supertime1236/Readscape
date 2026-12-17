@@ -49,6 +49,7 @@ class UrlChapterStrategy implements ChapterStrategy {
   static final _patterns = <RegExp>[
     RegExp(r'chapter[-_]?(\d{1,5})', caseSensitive: false),
     RegExp(r'chap[-_]?(\d{1,5})', caseSensitive: false),
+    RegExp(r'chuong[-_]?(\d{1,5})', caseSensitive: false),
     RegExp(r'episode[-_]?(\d{1,5})', caseSensitive: false),
     RegExp(r'ep[-_]?(\d{1,5})(?:[^\d]|$)', caseSensitive: false),
     RegExp(r'/c(\d{1,5})(?:/|$|\?)', caseSensitive: false),

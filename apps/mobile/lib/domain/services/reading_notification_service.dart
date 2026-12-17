@@ -36,6 +36,30 @@ class ReadingNotificationService {
     await androidPlugin?.requestNotificationsPermission();
   }
 
+  /// Ensures notification channel is ready and prompts for Android 13+
+  /// notification permission if not already granted.
+  Future<bool> requestPermission() async {
+    try {
+      await init();
+      final androidPlugin =
+          _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      final granted = await androidPlugin?.requestNotificationsPermission();
+      return granted ?? true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> areNotificationsEnabled() async {
+    try {
+      final androidPlugin =
+          _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      return await androidPlugin?.areNotificationsEnabled() ?? true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> showOngoing({required String title, required String body}) async {
     const androidDetails = AndroidNotificationDetails(
       _channelId,

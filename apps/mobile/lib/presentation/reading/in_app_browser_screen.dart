@@ -11,7 +11,45 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
+import '../../domain/services/url_import_service.dart';
 import 'reader_scripts.dart';
+
+/// Resolves the active chapter of a WebView page from its [url], [pageTitle],
+/// and optional DOM [pageHeading], marking [isReliable] when confidence meets
+/// [threshold] or when page context ([hasChapterNav] / [storyImageCount])
+/// confirms an adjacent numeric chapter URL.
+({UrlImportResult result, int? chapter, double confidence, bool isReliable})
+    resolveWebViewChapter({
+  required UrlImportService importer,
+  required Story story,
+  required String url,
+  String? pageTitle,
+  String? pageHeading,
+  bool hasChapterNav = false,
+  int storyImageCount = 0,
+  double threshold = 0.8,
+}) {
+  var best = importer.import(rawUrl: url, pageTitle: pageTitle, matched: story);
+  if ((best.detection.chapter == null || best.detection.confidence < threshold) &&
+      (pageHeading ?? '').trim().isNotEmpty) {
+    final fallback = importer.import(
+      rawUrl: url,
+      pageTitle: pageHeading!.trim(),
+      matched: story,
+    );
+    if (fallback.detection.chapter != null &&
+        fallback.detection.confidence > best.detection.confidence) {
+      best = fallback;
+    }
+  }
+  final chapter = best.detection.chapter;
+  final confidence = best.detection.confidence;
+  final alreadyAt = story.lastReadChapter ?? story.currentChapter;
+  final reasonableJump = alreadyAt == null || chapter == null || (chapter - alreadyAt).abs() <= 100;
+  final isReliable = chapter != null &&
+      (confidence >= threshold || ((hasChapterNav || storyImageCount >= 3) && reasonableJump));
+  return (result: best, chapter: chapter, confidence: confidence, isReliable: isReliable);
+}
 
 /// Reads [initialStory] inside the app's own browser tab (not real Chrome —
 /// Chrome doesn't expose any API for a third-party app to read its tabs, by
@@ -69,8 +107,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   int? _prevChap;
   int? _pageChapter;
   double _pageConfidence = 0;
+  String? _pageHeading;
+  String? _lastPageTitle;
+  int _storyImageCount = 0;
   bool _atEnd = false;
   bool _endApplied = false;
+  bool _exiting = false;
 
   // Hidden second WebView that warms up the next chapter (HTML, JS, first
   // images, Cloudflare check) so opening it is fast. The visible one covers it.
@@ -91,9 +133,13 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   static const _hideAdsKey = 'bl_hide_ads';
   bool _hideAds = true;
 
-  // Experimental: turn the white of chapter images black (SVG filter).
-  static const _darkPagesKey = 'bl_dark_pages';
-  bool _darkPages = false;
+  // Clean Image Reader: show only static story image(s) + site attribution.
+  static const _cleanReaderKey = 'bl_clean_reader';
+  bool _cleanReader = false;
+  // Auto-scroll: 1 = Chậm, 2 = Vừa, 3 = Nhanh.
+  static const _autoScrollSpeedKey = 'bl_auto_scroll_speed';
+  int _autoScrollSpeed = 2;
+  bool _autoScrolling = false;
   int _adsHidden = 0;
   late final Future<void> _hideAdsReady = _loadHideAds();
 
@@ -125,6 +171,16 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SwitchListTile(
+                  title: const Text('Chỉ xem ảnh truyện (Clean Reader)'),
+                  subtitle: const Text('Ẩn phần thừa của web, chỉ giữ ảnh tĩnh và tên trang nguồn'),
+                  value: _cleanReader,
+                  onChanged: (v) {
+                    change(() => _cleanReader = v);
+                    _saveBoolPref(_cleanReaderKey, v);
+                    _js('window.__blr&&window.__blr.setClean($v)');
+                  },
+                ),
+                SwitchListTile(
                   title: const Text('Tự ẩn quảng cáo trong chap'),
                   subtitle: Text(_hideAds ? 'Đã ẩn $_adsHidden mục ở trang này' : 'Đang tắt'),
                   value: _hideAds,
@@ -132,16 +188,6 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
                     change(() => _hideAds = v);
                     _saveHideAds(v);
                     _controller.reload();
-                  },
-                ),
-                SwitchListTile(
-                  title: const Text('Nền trắng → đen (thử nghiệm)'),
-                  subtitle: const Text('Đổi vùng trắng trong hình truyện thành đen. Có thể nặng máy.'),
-                  value: _darkPages,
-                  onChanged: (v) {
-                    change(() => _darkPages = v);
-                    _saveDarkPages(v);
-                    _js('window.__blr&&window.__blr.setDark($v)');
                   },
                 ),
                 ListTile(
@@ -212,22 +258,48 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       _hideAds = prefs.getBool(_hideAdsKey) ?? true;
-      _darkPages = prefs.getBool(_darkPagesKey) ?? false;
+      _cleanReader = prefs.getBool(_cleanReaderKey) ?? false;
+      _autoScrollSpeed = (prefs.getInt(_autoScrollSpeedKey) ?? 2).clamp(1, 3);
+      if (mounted) setState(() {});
     } catch (_) {}
   }
 
-  Future<void> _saveHideAds(bool v) async {
+  Future<void> _saveBoolPref(String key, bool v) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_hideAdsKey, v);
+      await prefs.setBool(key, v);
     } catch (_) {}
   }
 
-  Future<void> _saveDarkPages(bool v) async {
+  Future<void> _saveIntPref(String key, int v) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_darkPagesKey, v);
+      await prefs.setInt(key, v);
     } catch (_) {}
+  }
+
+  Future<void> _saveHideAds(bool v) => _saveBoolPref(_hideAdsKey, v);
+
+  void _toggleCleanReader() {
+    final next = !_cleanReader;
+    setState(() => _cleanReader = next);
+    _saveBoolPref(_cleanReaderKey, next);
+    _js('window.__blr&&window.__blr.setClean($next)');
+  }
+
+  void _toggleAutoScroll() {
+    final next = !_autoScrolling;
+    setState(() => _autoScrolling = next);
+    _js('window.__blr&&window.__blr.setAutoScroll(${next ? _autoScrollSpeed : 0})');
+  }
+
+  void _setAutoScrollSpeed(int speed) {
+    setState(() {
+      _autoScrollSpeed = speed;
+      _autoScrolling = true;
+    });
+    _saveIntPref(_autoScrollSpeedKey, speed);
+    _js('window.__blr&&window.__blr.setAutoScroll($speed)');
   }
 
   /// The in-app browser keeps its own cookies/cache/storage, separate from
@@ -242,7 +314,11 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   Future<void> _injectPage() async {
     await _hideAdsReady;
     if (!mounted) return;
-    _js('window.__blrNoAds=${!_hideAds};window.__blrDark=$_darkPages;');
+    _js(
+      'window.__blrNoAds=${!_hideAds};'
+      'window.__blrClean=$_cleanReader;'
+      'window.__blrAutoScroll=${_autoScrolling ? _autoScrollSpeed : 0};',
+    );
     _js(readerPageScript);
   }
 
@@ -296,11 +372,15 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     _prevChap = null;
     _pageChapter = null;
     _pageConfidence = 0;
+    _pageHeading = null;
+    _lastPageTitle = null;
+    _storyImageCount = 0;
     _pendingChapter = null;
     _resumeHint = null;
     _adsHidden = 0;
     _atEnd = false;
     _endApplied = false;
+    _autoScrolling = false;
     // The page we warmed up is now the visible one: free the hidden WebView.
     if (_preloadedUrl != null && _samePage(url, _preloadedUrl!)) {
       _preload?.loadRequest(Uri.parse('about:blank'));
@@ -328,7 +408,14 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         _onScroll(m);
       } else if (m['t'] == 'ads') {
         final n = (m['n'] as num).toInt();
+        final sc = (m['story'] as num?)?.toInt();
+        if (sc != null) _storyImageCount = sc;
         if (n != _adsHidden) setState(() => _adsHidden = n);
+      } else if (m['t'] == 'autoscroll') {
+        final active = m['active'] as bool? ?? false;
+        if (mounted && active != _autoScrolling) {
+          setState(() => _autoScrolling = active);
+        }
       }
     } catch (_) {
       // malformed message from a page: ignore
@@ -338,12 +425,19 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   void _onLinks(Map<String, dynamic> m) {
     final next = _checkLink(m['next'] as String?, forward: true);
     final prev = _checkLink(m['prev'] as String?, forward: false);
+    final heading = (m['heading'] as String?)?.trim();
     setState(() {
       _nextUrl = next?.url;
       _nextChap = next?.chapter;
       _prevUrl = prev?.url;
       _prevChap = prev?.chapter;
+      if (heading != null && heading.isNotEmpty) _pageHeading = heading;
     });
+    if (_pageHeading != null &&
+        _currentUrl != null &&
+        (_pageChapter == null || _pageConfidence < _autoApplyThreshold)) {
+      _evaluateCurrentChapter(_currentUrl!, pageTitle: _lastPageTitle);
+    }
   }
 
   /// A link the page offered as "next"/"previous" is only trusted when it
@@ -529,7 +623,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (url) {
-            _js(readerEarlyScript);
+            _js('window.__blrNoAds=${!_hideAds};$readerEarlyScript');
             if (mounted) {
               setState(() {
                 _loading = true;
@@ -589,6 +683,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     } catch (_) {
       // some pages (about:blank, certain redirects) don't expose a title
     }
+    _lastPageTitle = pageTitle;
 
     // If this URL is already tied to a DIFFERENT story than the one we
     // started on, switch tracking to it — this is the "switched reading
@@ -605,24 +700,38 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       ref.read(activeStoryIdProvider.notifier).state = byUrl.id;
     }
 
+    _evaluateCurrentChapter(url, pageTitle: pageTitle, finished: finished);
+    if (!mounted) return;
+    _injectPage();
+    if (finished) _restoreScroll(url);
+  }
+
+  void _evaluateCurrentChapter(String url, {String? pageTitle, bool finished = false}) {
     try {
-      final result = ref
-          .read(urlImportServiceProvider)
-          .import(rawUrl: url, pageTitle: pageTitle, matched: _activeStory);
+      final resolved = resolveWebViewChapter(
+        importer: ref.read(urlImportServiceProvider),
+        story: _activeStory,
+        url: url,
+        pageTitle: pageTitle,
+        pageHeading: _pageHeading,
+        hasChapterNav: _nextUrl != null || _prevUrl != null,
+        storyImageCount: _storyImageCount,
+        threshold: _autoApplyThreshold,
+      );
       if (!mounted) return;
 
-      final chapter = result.detection.chapter;
-      final confidence = result.detection.confidence;
+      final chapter = resolved.chapter;
+      final confidence = resolved.confidence;
       final alreadyAt = _activeStory.lastReadChapter ?? _activeStory.currentChapter;
       _pageChapter = chapter;
       _pageConfidence = confidence;
 
       if (chapter != null && chapter != alreadyAt && confidence >= _autoApplyThreshold) {
         // High confidence — applied by _maybeMarkRead once you reach the end
-        // of the chapter, no tap required.
+        // of the chapter, and also synced on exit.
         setState(() => _pendingChapter = null);
       } else if (chapter != null && chapter != alreadyAt) {
-        // Low confidence — show it but wait for a manual confirm.
+        // Low confidence — show it for manual confirm (or auto-save on exit if page nav confirms it).
         setState(() {
           _pendingChapter = chapter;
           _pendingConfidence = confidence;
@@ -646,35 +755,58 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       // error for normal browsing.
       if (mounted) setState(() => _pendingChapter = null);
     }
-    if (!mounted) return;
-    _injectPage();
-    if (finished) _restoreScroll(url);
+  }
+
+  Future<Story> _saveStoryChapter({
+    required UrlImportResult result,
+    required int chapter,
+    required String url,
+  }) async {
+    final targetStatus = _activeStory.status == StoryStatus.completed
+        ? StoryStatus.completed
+        : StoryStatus.reading;
+    final applied = await ref.read(libraryControllerProvider.notifier).applyUrlImport(
+          result: result,
+          title: _activeStory.title,
+          chapter: chapter,
+          status: targetStatus,
+        );
+    // Library, Reading, Home and Notion show lastReadChapter first, so set it too.
+    final updated = applied.copyWith(
+      lastReadChapter: chapter,
+      lastReadAt: DateTime.now(),
+    );
+    await ref.read(libraryControllerProvider.notifier).save(updated);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('$_resumePrefix${updated.id}', url);
+    } catch (_) {}
+    return updated;
   }
 
   Future<void> _applyChapter(int chapter, {required bool silent}) async {
     final url = _currentUrl;
     if (url == null) return;
     try {
-      String? pageTitle;
+      String? pageTitle = _lastPageTitle;
       try {
         pageTitle = await _controller.getTitle();
       } catch (_) {}
-      final result = ref
-          .read(urlImportServiceProvider)
-          .import(rawUrl: url, pageTitle: pageTitle, matched: _activeStory);
-      final applied = await ref.read(libraryControllerProvider.notifier).applyUrlImport(
-            result: result,
-            title: _activeStory.title,
-            chapter: chapter,
-            status: StoryStatus.reading,
-          );
-      // Library and Notion show lastReadChapter first, so set it too.
-      final updated = applied.copyWith(lastReadChapter: chapter);
-      await ref.read(libraryControllerProvider.notifier).save(updated);
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('$_resumePrefix${updated.id}', url);
-      } catch (_) {}
+      final resolved = resolveWebViewChapter(
+        importer: ref.read(urlImportServiceProvider),
+        story: _activeStory,
+        url: url,
+        pageTitle: pageTitle,
+        pageHeading: _pageHeading,
+        hasChapterNav: _nextUrl != null || _prevUrl != null,
+        storyImageCount: _storyImageCount,
+        threshold: _autoApplyThreshold,
+      );
+      final updated = await _saveStoryChapter(
+        result: resolved.result,
+        chapter: chapter,
+        url: url,
+      );
       if (!mounted) return;
       setState(() {
         _activeStory = updated;
@@ -686,6 +818,74 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e')));
       }
     }
+  }
+
+  /// Ensures the outside story state (chapter + resume URL) matches the latest
+  /// chapter read inside the WebView whenever the user exits.
+  Future<void> _syncChapterOnExit() async {
+    _saveTimer?.cancel();
+    await _flushScroll();
+
+    String? url = _currentUrl;
+    try {
+      final liveUrl = await _controller.currentUrl().timeout(const Duration(milliseconds: 400));
+      if (liveUrl != null && liveUrl.isNotEmpty && liveUrl != 'about:blank') {
+        url = liveUrl;
+      }
+    } catch (_) {}
+    if (url == null || url.isEmpty || url == 'about:blank') return;
+
+    String? pageTitle = _lastPageTitle;
+    try {
+      final liveTitle = await _controller.getTitle().timeout(const Duration(milliseconds: 400));
+      if (liveTitle != null && liveTitle.trim().isNotEmpty) {
+        pageTitle = liveTitle;
+      }
+    } catch (_) {}
+
+    try {
+      final resolved = resolveWebViewChapter(
+        importer: ref.read(urlImportServiceProvider),
+        story: _activeStory,
+        url: url,
+        pageTitle: pageTitle,
+        pageHeading: _pageHeading,
+        hasChapterNav: _nextUrl != null || _prevUrl != null,
+        storyImageCount: _storyImageCount,
+        threshold: _autoApplyThreshold,
+      );
+      final chapter = resolved.chapter;
+      final alreadyAt = _activeStory.lastReadChapter ?? _activeStory.currentChapter;
+
+      if (chapter != null && resolved.isReliable) {
+        if (chapter != alreadyAt || url != _activeStory.sourceUrl) {
+          final updated = await _saveStoryChapter(
+            result: resolved.result,
+            chapter: chapter,
+            url: url,
+          );
+          if (mounted) {
+            _activeStory = updated;
+            ref.read(activeStoryIdProvider.notifier).state = updated.id;
+          }
+        }
+      } else if (url != _activeStory.sourceUrl &&
+          (_nextUrl != null || _prevUrl != null || _storyImageCount >= 3)) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('$_resumePrefix${_activeStory.id}', url);
+        } catch (_) {}
+      }
+    } catch (_) {
+      // Never block exiting the WebView if URL parsing fails.
+    }
+  }
+
+  Future<void> _handleExit() async {
+    if (_exiting) return;
+    _exiting = true;
+    await _syncChapterOnExit();
+    if (mounted) Navigator.of(context).pop();
   }
 
   Widget _navBubbles() {
@@ -712,35 +912,125 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     );
   }
 
+  Widget _autoScrollBar() {
+    final scheme = Theme.of(context).colorScheme;
+    const speeds = <(int, String)>[(1, 'Chậm'), (2, 'Vừa'), (3, 'Nhanh')];
+    return Center(
+      child: Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.92),
+        shape: const StadiumBorder(),
+        elevation: 3,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (s, label) in speeds)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: ChoiceChip(
+                    label: Text(label, style: const TextStyle(fontSize: 11)),
+                    selected: _autoScrollSpeed == s,
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    onSelected: (_) => _setAutoScrollSpeed(s),
+                  ),
+                ),
+              IconButton(
+                tooltip: 'Dừng cuộn',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                onPressed: _toggleAutoScroll,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final scheme = Theme.of(context).colorScheme;
+    final currentHost = _currentUrl == null
+        ? null
+        : Uri.tryParse(_currentUrl!)?.host.replaceFirst(RegExp(r'^www\.'), '');
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_handleExit());
+      },
+      child: Scaffold(
       // Slim bar: more room for the page.
       appBar: AppBar(
         toolbarHeight: 40,
         leadingWidth: 44,
         titleSpacing: 0,
-        title: Text(
-          _activeStory.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _activeStory.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+            if (_cleanReader && currentHost != null && currentHost.isNotEmpty)
+              Text(
+                'Nguồn: $currentHost',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10, color: scheme.primary),
+              ),
+          ],
         ),
         actions: [
           IconButton(
+            tooltip: _cleanReader ? 'Thoát chế độ chỉ xem ảnh' : 'Chỉ xem ảnh truyện',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              _cleanReader ? Icons.photo_library : Icons.photo_library_outlined,
+              size: 19,
+              color: _cleanReader ? scheme.primary : null,
+            ),
+            onPressed: _toggleCleanReader,
+          ),
+          IconButton(
+            tooltip: _autoScrolling ? 'Dừng tự động cuộn' : 'Tự động cuộn',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              _autoScrolling ? Icons.pause_circle_filled : Icons.swap_vert_circle_outlined,
+              size: 19,
+              color: _autoScrolling ? scheme.primary : null,
+            ),
+            onPressed: _toggleAutoScroll,
+          ),
+          IconButton(
             tooltip: 'Quảng cáo & trang bị chặn',
             visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
             icon: Badge(
               isLabelVisible: _blocked.isNotEmpty,
               label: Text('${_blocked.length}'),
-              child: const Icon(Icons.shield_outlined, size: 20),
+              child: const Icon(Icons.shield_outlined, size: 19),
             ),
             onPressed: _showBlocked,
           ),
           IconButton(
             tooltip: 'Mở bằng Chrome ngoài',
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.open_in_browser, size: 20),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.open_in_browser, size: 19),
             onPressed: _currentUrl == null
                 ? null
                 : () => launchUrl(Uri.parse(_currentUrl!), mode: LaunchMode.externalApplication),
@@ -842,12 +1132,15 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
                     ),
                   ),
                 ),
+                if (_autoScrolling)
+                  Positioned(left: 12, right: 12, bottom: 60, child: _autoScrollBar()),
                 Positioned(left: 12, right: 12, bottom: 12, child: _navBubbles()),
               ],
             ),
           ),
         ],
       ),
+    ),
     );
   }
 }

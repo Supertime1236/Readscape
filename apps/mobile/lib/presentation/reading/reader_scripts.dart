@@ -1,12 +1,12 @@
 /// JavaScript injected into the reading WebView.
 ///
 /// [readerEarlyScript] runs as soon as a page starts loading: it hides common
-/// ad containers/iframes and stops pages from opening popups.
+/// ad containers/iframes, hides non-lazy GIF ads, and stops pages from opening popups.
 /// [readerPageScript] runs once the page finished (it includes the early
 /// part). It talks to Dart through the `Reader` channel:
-///   {t:'links',  url, next, prev}      next/previous chapter links
-///   {t:'scroll', url, y, max, vh}      throttled scroll position
-///   {t:'ads',    url, n}               how many ad blocks were hidden
+///   {t:'links',  url, next, prev, heading}  next/previous chapter links & heading
+///   {t:'scroll', url, y, max, vh}           throttled scroll position
+///   {t:'ads',    url, n, story}             hidden ad count & static story image count
 /// and exposes `window.__blr.restore(ratio)` to scroll back to a saved place.
 const readerEarlyScript = r'''
 (function () {
@@ -20,7 +20,13 @@ const readerEarlyScript = r'''
       + 'iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="adservice"],'
       + 'iframe[src*="adsterra"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="propeller"],'
       + 'iframe[src*="juicyads"],iframe[src*="trafficjunky"],iframe[src*="clickadu"],'
-      + 'iframe[src*="taboola"],iframe[src*="outbrain"]{display:none!important}';
+      + 'iframe[src*="taboola"],iframe[src*="outbrain"]';
+    if (!window.__blrNoAds) {
+      css += ',img[src$=".gif" i]:not([data-src]):not([data-original]):not([data-lazy-src]):not([data-lazy]):not([data-url]):not([data-echo])'
+        + ',img[src*=".gif?" i]:not([data-src]):not([data-original]):not([data-lazy-src]):not([data-lazy]):not([data-url]):not([data-echo])'
+        + ',img[src*=".gif#" i]:not([data-src]):not([data-original]):not([data-lazy-src]):not([data-lazy]):not([data-url]):not([data-echo])';
+    }
+    css += '{display:none!important}';
     var s = document.createElement('style');
     s.textContent = css;
     (document.head || document.documentElement).appendChild(s);
@@ -35,9 +41,10 @@ const readerPageScript = readerEarlyScript +
   var B = window.__blr = {};
   function post(o) { try { Reader.postMessage(JSON.stringify(o)); } catch (e) {} }
 
-  // ---- next / previous chapter links -------------------------------------
+  // ---- next / previous chapter links & heading ---------------------------
   var NEXT = /(^|[^a-z])next([^a-z]|$)|chương sau|chap sau|chapter sau|chương tiếp|chap tiếp|tiếp theo|›|»|→/i;
   var PREV = /(^|[^a-z])prev(ious)?([^a-z]|$)|chương trước|chap trước|chapter trước|trang trước|‹|«|←/i;
+  var HEADING = /(?:chapter|chap|chương|tập)\s*\.?\s*\d{1,5}/i;
   function abs(a) {
     try { return new URL(a.getAttribute('href'), location.href).href; } catch (e) { return null; }
   }
@@ -55,9 +62,17 @@ const readerPageScript = readerEarlyScript +
     }
     return null;
   }
+  function findHeading() {
+    var nodes = document.querySelectorAll('h1,h2,[class*="chapter-title"],[class*="chap-title"],[id*="chapter-title"],select option:checked');
+    for (var i = 0; i < nodes.length; i++) {
+      var txt = (nodes[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt.length > 0 && txt.length <= 100 && HEADING.test(txt)) return txt;
+    }
+    return null;
+  }
   var lastLinks = '';
   B.links = function () {
-    var o = { t: 'links', url: location.href, next: find('next', NEXT), prev: find('prev', PREV) };
+    var o = { t: 'links', url: location.href, next: find('next', NEXT), prev: find('prev', PREV), heading: findHeading() };
     var j = JSON.stringify(o);
     if (j === lastLinks) return;
     lastLinks = j;
@@ -105,58 +120,68 @@ const readerPageScript = readerEarlyScript +
     }, 400);
   };
 
-  // ---- chapter images: hide ads, optional white->black ----------------------
-  // Chapter pages = big, tall-ish images. Work out which host serves them and
-  // which element holds them all, then hide everything inside that holder that
-  // is not a chapter image: iframes, <ins>, third-party or banner-shaped
-  // images. Nothing that contains a chapter image is ever hidden.
-  var removed = 0, runs = 0, sweepT = null, lastSig = '';
+  // ---- chapter images: remove GIF ads, keep only static story images ------
+  // Chapter pages = big, tall-ish static images. Work out which host serves them
+  // and which element holds them all, remove every GIF ad anywhere on the page
+  // (without breaking lazy-load placeholders for static images), and hide
+  // non-story ad images/iframes/containers.
+  var removed = 0, runs = 0, sweepT = null, lastSig = '', lastStoryCount = -1;
+  var LAZY_ATTRS = ['data-src', 'data-original', 'data-lazy-src', 'data-lazy', 'data-url', 'data-echo', 'data-srcset'];
   function site(h) {
     var p = h.toLowerCase().split('.');
     return p.length <= 2 ? h.toLowerCase() : p.slice(-2).join('.');
   }
   function hostOf(u) { try { return new URL(u, location.href).host; } catch (e) { return ''; } }
-  var pageSite = site(location.host);
-
-  // Dark mode: an SVG filter turns near-white pixels of chapter images
-  // transparent over a black backdrop, so white paper/bubbles become black
-  // while the art keeps its colors. Pure CSS, so no CORS limits.
-  function ensureDarkAssets() {
-    if (document.getElementById('blr-dark-svg')) return;
-    var st = document.createElement('style');
-    st.textContent = 'html.blr-dark-on,html.blr-dark-on body,html.blr-dark-on .blr-dark-bg{background:#000!important}'
-      + 'html.blr-dark-on img.blr-story{filter:url(#blr-dark)}';
-    (document.head || document.documentElement).appendChild(st);
-    var wrap = document.createElement('div');
-    wrap.id = 'blr-dark-svg';
-    wrap.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
-    wrap.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0">'
-      + '<filter id="blr-dark" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">'
-      + '<feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.2126 0.7152 0.0722 0 0" result="lum"/>'
-      + '<feComponentTransfer in="lum" result="mask"><feFuncA type="linear" slope="14" intercept="-13"/></feComponentTransfer>'
-      + '<feComposite in="SourceGraphic" in2="mask" operator="out" result="fg"/>'
-      + '<feFlood flood-color="#000" result="bg"/>'
-      + '<feMerge><feMergeNode in="bg"/><feMergeNode in="fg"/></feMerge>'
-      + '</filter></svg>';
-    (document.body || document.documentElement).appendChild(wrap);
+  function isGifUrl(u) {
+    if (!u) return false;
+    var s = String(u).trim();
+    if (!s) return false;
+    if (/^data:image\/gif/i.test(s)) return true;
+    if (/\.gif(?:$|[?#])/i.test(s)) return true;
+    if (/[?&](?:format|fmt|mime|type)=gif(?:&|$)/i.test(s)) return true;
+    return false;
   }
-  B.setDark = function (on) {
-    window.__blrDark = !!on;
-    if (on) ensureDarkAssets();
-    document.documentElement.classList.toggle('blr-dark-on', !!on);
-    lastSig = '';
-    sweepSoon();
-  };
+  function hasNonGifLazySrc(el) {
+    var cur = (el.currentSrc || el.getAttribute('src') || '').trim();
+    for (var i = 0; i < LAZY_ATTRS.length; i++) {
+      var v = (el.getAttribute(LAZY_ATTRS[i]) || '').trim();
+      if (!v) continue;
+      if (!isGifUrl(v) && /^(https?:|\/|\.\.?\/|data:image\/)/i.test(v) && cur !== v) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function isGifImg(el) {
+    if (hasNonGifLazySrc(el)) return false;
+    var cur = (el.currentSrc || el.src || el.getAttribute('src') || '').trim();
+    if (isGifUrl(cur)) return true;
+    if (el.srcset && /\.gif(?:[?#\s,]|$)/i.test(el.srcset) && (!el.currentSrc || isGifUrl(el.currentSrc))) return true;
+    for (var i = 0; i < LAZY_ATTRS.length; i++) {
+      var lv = (el.getAttribute(LAZY_ATTRS[i]) || '').trim();
+      if (lv && isGifUrl(lv) && !/^data:image\/gif/i.test(lv)) return true;
+    }
+    if (el.parentElement && el.parentElement.tagName === 'PICTURE') {
+      var sources = el.parentElement.querySelectorAll('source[srcset]');
+      for (var j = 0; j < sources.length; j++) {
+        if (/\.gif(?:[?#\s,]|$)/i.test(sources[j].srcset) && (!el.currentSrc || isGifUrl(el.currentSrc))) return true;
+      }
+    }
+    return false;
+  }
+  var pageSite = site(location.host);
 
   function sweep() {
     sweepT = null;
-    if (runs > 60) return;
+    if (runs > 150) return;
     var imgs = document.images;
     var loaded = 0;
     for (var q = 0; q < imgs.length; q++) if (imgs[q].complete && imgs[q].naturalWidth) loaded++;
     var story = Array.prototype.filter.call(imgs, function (i) {
       return i.complete && i.naturalWidth >= 400 && i.naturalHeight >= 300 &&
-        i.naturalHeight >= i.naturalWidth * 0.3 && !i.hasAttribute('data-blr-hidden');
+        i.naturalHeight >= i.naturalWidth * 0.3 &&
+        !isGifImg(i) &&
+        !i.hasAttribute('data-blr-hidden');
     });
     // Nothing new since the last sweep: skip the expensive part (keeps scrolling smooth).
     var sig = imgs.length + ':' + loaded + ':' + story.length + ':' + (window.__blrNoAds ? 1 : 0);
@@ -178,9 +203,13 @@ const readerPageScript = readerEarlyScript +
       story.forEach(function (i) { while (root && !root.contains(i)) root = root.parentElement; });
       if (root === document.body || root === document.documentElement) root = null;
     }
-    // Containers around the chapter images get a black background in dark mode.
-    for (var pe = root; pe && pe !== document.documentElement; pe = pe.parentElement) pe.classList.add('blr-dark-bg');
-    if (window.__blrNoAds) return;
+    if (window.__blrNoAds) {
+      if (story.length !== lastStoryCount) {
+        lastStoryCount = story.length;
+        post({ t: 'ads', url: location.href, n: removed, story: story.length });
+      }
+      return;
+    }
     function holdsStory(n) { return story.some(function (i) { return n.contains(i); }); }
     function hide(el) {
       var t = el;
@@ -189,6 +218,14 @@ const readerPageScript = readerEarlyScript +
       if (holdsStory(t)) return;
       t.style.setProperty('display', 'none', 'important');
       t.setAttribute('data-blr-hidden', '1');
+      if (el.tagName === 'IMG' && isGifImg(el)) {
+        el.setAttribute('data-blr-hidden', '1');
+        el.style.setProperty('display', 'none', 'important');
+        try {
+          el.removeAttribute('srcset');
+          el.removeAttribute('src');
+        } catch (e) {}
+      }
       removed++;
     }
     var els = document.querySelectorAll('iframe, ins, img');
@@ -200,21 +237,237 @@ const readerPageScript = readerEarlyScript +
         if (inRoot) hide(el);
         continue;
       }
-      if (!el.complete || !el.naturalWidth) continue; // judge loaded images only
+      if (isGifImg(el)) {
+        hide(el);
+        continue;
+      }
+      if (!el.complete || !el.naturalWidth) continue; // judge loaded static images only
       var src = hostOf(el.currentSrc || el.src);
       var a = el.closest('a[href]');
       var offLink = a && site(hostOf(a.href)) !== pageSite;
       var foreign = site(src) !== pageSite && !storyHost(src);
       var banner = el.naturalWidth >= 468 && el.naturalHeight <= el.naturalWidth * 0.25;
-      if ((offLink && haveStory) || (inRoot && (foreign || banner))) hide(el);
+      var adLink = a && (a.target === '_blank' || /\/(go|out|click|ads?|banner|promo)\b/i.test(a.getAttribute('href') || ''));
+      var smallBanner = el.naturalWidth >= 250 && el.naturalHeight <= 120 && !storyHost(src);
+      if ((offLink && haveStory) || (inRoot && (foreign || banner || adLink || smallBanner))) hide(el);
     }
-    if (removed) post({ t: 'ads', url: location.href, n: removed });
+    // Strip CSS background-image GIF banners as well.
+    var bgEls = document.querySelectorAll('a[style*="gif" i],div[style*="gif" i],ins[style*="gif" i],span[style*="gif" i]');
+    for (var b = 0; b < bgEls.length; b++) {
+      var bel = bgEls[b];
+      if (bel.closest('[data-blr-hidden]') || holdsStory(bel)) continue;
+      var bg = bel.style.backgroundImage || '';
+      if (/url\([^)]*(?:\.gif(?:[?#][^)]*)?|data:image\/gif[^)]*)["']?\)/i.test(bg)) {
+        bel.style.setProperty('background-image', 'none', 'important');
+        if ((bel.textContent || '').trim().length < 5) hide(bel);
+        else { bel.setAttribute('data-blr-hidden', '1'); removed++; }
+      }
+    }
+    if (removed || story.length !== lastStoryCount) {
+      lastStoryCount = story.length;
+      post({ t: 'ads', url: location.href, n: removed, story: story.length });
+    }
+    if (window.__blrClean) syncCleanView(story, root);
   }
-  function sweepSoon() { if (!sweepT) sweepT = setTimeout(sweep, 500); }
+
+  // ---- Clean Image Reader (static story images + site attribution) -------
+  var cleanUrls = [];
+  function ensureCleanStyles() {
+    if (document.getElementById('blr-clean-style')) return;
+    var st = document.createElement('style');
+    st.id = 'blr-clean-style';
+    st.textContent =
+      'html.blr-clean-on,html.blr-clean-on body{background:#111214!important;margin:0!important;padding:0!important;overflow-x:hidden!important}'
+      + 'html.blr-clean-on body>*:not(#blr-clean-wrap){display:none!important}'
+      + '#blr-clean-wrap{display:none;width:100%;min-height:100vh;background:#111214;color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:84px;box-sizing:border-box}'
+      + 'html.blr-clean-on #blr-clean-wrap{display:block!important}'
+      + '.blr-clean-bar{padding:12px 14px;background:#1b1d21;border-bottom:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:4px}'
+      + '.blr-clean-src{font-size:12px;font-weight:700;color:#93c5fd;letter-spacing:.2px}'
+      + '.blr-clean-title{font-size:13px;color:#d1d5db;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+      + '.blr-clean-list{display:flex;flex-direction:column;align-items:center;width:100%}'
+      + '.blr-clean-list img{display:block;width:100%;max-width:900px;height:auto!important;margin:0 auto;border:0}'
+      + '.blr-clean-empty{padding:48px 20px;text-align:center;color:#9ca3af;font-size:14px}'
+      + '.blr-clean-foot{padding:18px 14px 28px;text-align:center;font-size:12px;color:#9ca3af;border-top:1px solid rgba(255,255,255,.08);margin-top:12px}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+  function resolveLazyStaticUrl(img) {
+    var cur = (img.currentSrc || img.src || img.getAttribute('src') || '').trim();
+    for (var i = 0; i < LAZY_ATTRS.length; i++) {
+      var v = (img.getAttribute(LAZY_ATTRS[i]) || '').trim();
+      if (v && !isGifUrl(v) && /^(https?:|\/|\.\.?\/)/i.test(v)) {
+        try { return new URL(v, location.href).href; } catch (e) { return v; }
+      }
+    }
+    if (cur && !isGifUrl(cur)) return cur;
+    return null;
+  }
+  function collectCleanUrls(story, root) {
+    var seen = {}, items = [];
+    function pushEl(el, url) {
+      if (!url || seen[url] || isGifUrl(url)) return;
+      seen[url] = true;
+      items.push({
+        url: url,
+        w: el ? (el.naturalWidth || 0) : 0,
+        h: el ? (el.naturalHeight || 0) : 0,
+        host: hostOf(url)
+      });
+    }
+    if (root) {
+      var rImgs = root.querySelectorAll('img');
+      for (var i = 0; i < rImgs.length; i++) {
+        var el = rImgs[i];
+        if (el.closest('#blr-clean-wrap') || el.hasAttribute('data-blr-hidden') || isGifImg(el)) continue;
+        var a = el.closest('a[href]');
+        if (a && (site(hostOf(a.href)) !== pageSite || a.target === '_blank')) continue;
+        if (el.complete && el.naturalWidth > 0 && (el.naturalWidth < 300 || el.naturalHeight < 180)) continue;
+        pushEl(el, resolveLazyStaticUrl(el));
+      }
+    }
+    if (items.length === 0 && story && story.length) {
+      for (var j = 0; j < story.length; j++) {
+        pushEl(story[j], story[j].currentSrc || story[j].src);
+      }
+    }
+    if (items.length === 0) {
+      var all = document.images;
+      for (var k = 0; k < all.length; k++) {
+        var im = all[k];
+        if (im.closest('#blr-clean-wrap') || im.hasAttribute('data-blr-hidden') || isGifImg(im)) continue;
+        if (im.complete && im.naturalWidth >= 300 && im.naturalHeight >= 200) {
+          pushEl(im, im.currentSrc || im.src);
+        }
+      }
+    }
+    // Prefer the main long vertical story strip when present (often 1 long image
+    // is the entire chapter, so drop unrelated thumbnails/banners/covers).
+    var tallest = null;
+    for (var m = 0; m < items.length; m++) {
+      var it = items[m];
+      if (it.w > 0 && it.h > 0 && (!tallest || it.h > tallest.h)) tallest = it;
+    }
+    if (tallest && tallest.h >= 1000 && tallest.h >= tallest.w * 1.8) {
+      var minKeepH = Math.max(800, tallest.h * 0.4);
+      var mainOnly = [];
+      for (var p = 0; p < items.length; p++) {
+        var cand = items[p];
+        if (cand.host === tallest.host && cand.h >= minKeepH && cand.h >= cand.w * 1.2) {
+          mainOnly.push(cand.url);
+        }
+      }
+      if (mainOnly.length > 0) return mainOnly;
+      return [tallest.url];
+    }
+    var out = [];
+    for (var n = 0; n < items.length; n++) out.push(items[n].url);
+    return out;
+  }
+  function syncCleanView(story, root) {
+    ensureCleanStyles();
+    var wrap = document.getElementById('blr-clean-wrap');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'blr-clean-wrap';
+      wrap.innerHTML =
+        '<div class="blr-clean-bar">'
+        + '<div class="blr-clean-src"></div>'
+        + '<div class="blr-clean-title"></div>'
+        + '</div>'
+        + '<div class="blr-clean-list"></div>'
+        + '<div class="blr-clean-foot"></div>';
+      (document.body || document.documentElement).appendChild(wrap);
+    }
+    var urls = collectCleanUrls(story, root);
+    var host = location.hostname.replace(/^www\./i, '');
+    var barSrc = wrap.querySelector('.blr-clean-src');
+    var barTitle = wrap.querySelector('.blr-clean-title');
+    var foot = wrap.querySelector('.blr-clean-foot');
+    if (barSrc) barSrc.textContent = 'Nguồn: ' + host + ' · ' + urls.length + ' ảnh truyện';
+    if (barTitle) barTitle.textContent = (findHeading() || document.title || location.href);
+    if (foot) foot.textContent = 'Nội dung thuộc về ' + host + ' (' + location.href + ')';
+    var same = urls.length === cleanUrls.length && urls.every(function (u, idx) { return u === cleanUrls[idx]; });
+    if (same) return;
+    cleanUrls = urls;
+    var list = wrap.querySelector('.blr-clean-list');
+    if (!list) return;
+    list.innerHTML = '';
+    if (urls.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'blr-clean-empty';
+      empty.textContent = 'Chưa tìm thấy ảnh truyện tĩnh trên trang này. Đang tải hoặc trang là truyện chữ.';
+      list.appendChild(empty);
+      return;
+    }
+    for (var i = 0; i < urls.length; i++) {
+      var img = document.createElement('img');
+      img.className = 'blr-story';
+      img.src = urls[i];
+      img.alt = 'Trang ' + (i + 1);
+      list.appendChild(img);
+    }
+  }
+  B.setClean = function (on) {
+    window.__blrClean = !!on;
+    if (on) {
+      ensureCleanStyles();
+      document.documentElement.classList.add('blr-clean-on');
+      lastSig = '';
+      cleanUrls = [];
+      sweep();
+    } else {
+      document.documentElement.classList.remove('blr-clean-on');
+      var w = document.getElementById('blr-clean-wrap');
+      if (w) w.remove();
+      cleanUrls = [];
+    }
+  };
+
+  // ---- Auto-scroll (1 = slow, 2 = medium, 3 = fast, 0 = off) --------------
+  var asSpeed = 0, asRaf = null, asLastTs = 0, asAcc = 0, asTouch = false, asResumeT = null;
+  var AS_PX_PER_SEC = { 1: 45, 2: 105, 3: 200 };
+  window.addEventListener('touchstart', function () {
+    asTouch = true;
+    if (asResumeT) { clearTimeout(asResumeT); asResumeT = null; }
+  }, { passive: true });
+  window.addEventListener('touchend', function () {
+    if (asResumeT) clearTimeout(asResumeT);
+    asResumeT = setTimeout(function () { asTouch = false; asLastTs = 0; }, 350);
+  }, { passive: true });
+  function asTick(ts) {
+    if (!asSpeed) { asRaf = null; return; }
+    if (asTouch) { asLastTs = ts; asRaf = requestAnimationFrame(asTick); return; }
+    if (!asLastTs) asLastTs = ts;
+    var dt = Math.min(0.05, Math.max(0, (ts - asLastTs) / 1000));
+    asLastTs = ts;
+    var m = metrics();
+    if (m.max > 0 && m.y >= m.max - 2) {
+      B.setAutoScroll(0);
+      post({ t: 'autoscroll', url: location.href, active: false, reason: 'end' });
+      return;
+    }
+    asAcc += (AS_PX_PER_SEC[asSpeed] || 105) * dt;
+    var step = Math.floor(asAcc);
+    if (step >= 1) {
+      asAcc -= step;
+      window.scrollBy(0, step);
+    }
+    asRaf = requestAnimationFrame(asTick);
+  }
+  B.setAutoScroll = function (speed) {
+    asSpeed = speed | 0;
+    window.__blrAutoScroll = asSpeed;
+    asLastTs = 0;
+    asAcc = 0;
+    if (asSpeed > 0 && !asRaf) asRaf = requestAnimationFrame(asTick);
+    if (asSpeed <= 0 && asRaf) { cancelAnimationFrame(asRaf); asRaf = null; }
+  };
+
+  function sweepSoon() { if (!sweepT) sweepT = setTimeout(sweep, 350); }
   document.addEventListener('load', sweepSoon, true);
   try { new MutationObserver(sweepSoon).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
-  [1500, 4000, 8000].forEach(function (d) { setTimeout(sweepSoon, d); });
-  if (window.__blrDark) B.setDark(true);
-  sweepSoon();
+  [500, 1500, 4000, 8000].forEach(function (d) { setTimeout(sweepSoon, d); });
+  if (window.__blrClean) B.setClean(true);
+  if (window.__blrAutoScroll) B.setAutoScroll(window.__blrAutoScroll);
+  sweep();
 })();
 ''';

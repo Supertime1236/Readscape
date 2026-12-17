@@ -54,8 +54,12 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     };
 
     // If the app process was kept alive while the bubble was already up
-    // (e.g. after a hot restart), pick its state back up.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncVisibilityFromNative());
+    // (e.g. after a hot restart), pick its state back up, and prompt for
+    // notification permission on Android 13+ if needed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncVisibilityFromNative();
+      unawaited(ref.read(readingNotificationServiceProvider).requestPermission());
+    });
   }
 
   @override
