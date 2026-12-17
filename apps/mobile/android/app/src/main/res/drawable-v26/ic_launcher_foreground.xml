@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Readscape logo: chunky "R" with a bookmark. Drawn in the 1024 design grid and scaled into the 108dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.084"
+        android:scaleY="0.084"
+        android:translateX="7.4289"
+        android:translateY="12.8041">
+        <path
+            android:pathData="M388,296 V730 M388,296 H540 A128,128 0 0 1 540,552 H388 M540,552 L690,730"
+            android:strokeWidth="112"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M668,196 h110 v150 l-55,-40 l-55,40 z"
+            android:fillColor="#FFFFE066" />
+    </group>
+</vector>
