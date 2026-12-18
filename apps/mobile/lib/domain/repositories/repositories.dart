@@ -51,6 +51,13 @@ abstract class CharacterRepository {
   Future<List<CharacterEvent>> eventsFor(String characterId, {required int spoilerBoundary});
 }
 
+abstract class BookmarkRepository {
+  Stream<List<StoryBookmark>> watchForStory(String storyId);
+  Future<List<StoryBookmark>> forStory(String storyId);
+  Future<void> add(StoryBookmark bookmark);
+  Future<void> delete(String id);
+}
+
 abstract class ExportRepository {
   Future<String> exportLibraryJson();
   Future<void> importLibraryJson(String json);

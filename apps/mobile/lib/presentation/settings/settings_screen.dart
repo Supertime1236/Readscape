@@ -1,7 +1,12 @@
 // lib/presentation/settings/settings_screen.dart
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../application/notion_two_way_sync.dart';
 import '../../core/di/providers.dart';
@@ -14,6 +19,53 @@ class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   static const _presets = [1, 2, 3, 5, 10];
+
+  /// Writes one JSON file with everything and opens the share sheet, so it
+  /// can be saved to Drive, sent to yourself, etc.
+  Future<void> _backup(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final json = await ref.read(exportRepositoryProvider).exportLibraryJson();
+      final d = DateTime.now();
+      String two(int n) => n.toString().padLeft(2, '0');
+      final name = 'readscape-backup-${d.year}${two(d.month)}${two(d.day)}-${two(d.hour)}${two(d.minute)}.json';
+      final file = File('${Directory.systemTemp.path}/$name');
+      await file.writeAsString(json);
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(file.path, mimeType: 'application/json')], subject: 'Sao lưu Readscape'),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Sao lưu bị lỗi: $e')));
+    }
+  }
+
+  Future<void> _restore(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final picked = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
+    final bytes = picked?.files.single.bytes;
+    if (bytes == null || !context.mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Khôi phục dữ liệu?'),
+        content: const Text(
+          'Dữ liệu trong file sẽ được gộp vào app. Truyện, nhân vật... trùng mã sẽ lấy bản trong file; '
+          'những gì file không có vẫn giữ nguyên.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Khôi phục')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(exportRepositoryProvider).importLibraryJson(utf8.decode(bytes));
+      messenger.showSnackBar(const SnackBar(content: Text('Đã khôi phục dữ liệu.')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('File không hợp lệ hoặc khôi phục bị lỗi: $e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -197,46 +249,21 @@ class SettingsScreen extends ConsumerWidget {
               ),
               const Divider(),
               ListTile(
-                title: const Text('Export library'),
-                onTap: () async {
-                  final json = await ref.read(exportRepositoryProvider).exportLibraryJson();
-                  if (!context.mounted) return;
-                  await showDialog<void>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: const Text('JSON'),
-                      content: SingleChildScrollView(child: SelectableText(json)),
-                      actions: [
-                        TextButton(
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: json));
-                            Navigator.pop(ctx);
-                          },
-                          child: const Text('Copy'),
-                        ),
-                      ],
-                    ),
-                  );
-                },
+                leading: const Icon(Icons.backup_outlined),
+                title: const Text('Sao lưu toàn bộ dữ liệu'),
+                subtitle: const Text(
+                  'Truyện, nhân vật, lịch sử đọc, cảnh đã lưu và vị trí cuộn trong một file JSON. '
+                  'Không gồm cài đặt và API key.',
+                ),
+                onTap: () => _backup(context, ref),
               ),
               ListTile(
-                title: const Text('Import library'),
-                onTap: () async {
-                  final controller = TextEditingController();
-                  final json = await showDialog<String>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: const Text('Dán JSON'),
-                      content: TextField(controller: controller, maxLines: 8),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
-                        FilledButton(onPressed: () => Navigator.pop(ctx, controller.text), child: const Text('Import')),
-                      ],
-                    ),
-                  );
-                  if (json == null || json.trim().isEmpty) return;
-                  await ref.read(exportRepositoryProvider).importLibraryJson(json);
-                },
+                leading: const Icon(Icons.restore),
+                title: const Text('Khôi phục từ file sao lưu'),
+                subtitle: const Text(
+                  'Gộp vào dữ liệu hiện có: mục trùng sẽ lấy bản trong file, mục khác giữ nguyên.',
+                ),
+                onTap: () => _restore(context, ref),
               ),
               ListTile(
                 title: const Text('Delete reading history'),

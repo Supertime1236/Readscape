@@ -141,6 +141,21 @@ class CharacterEvents extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
+@DataClassName('BookmarkRow')
+class Bookmarks extends Table {
+  TextColumn get id => text()();
+  TextColumn get storyId => text()();
+  IntColumn get chapter => integer().nullable()();
+  // 0..100: how far down the chapter the scene is.
+  IntColumn get percent => integer().withDefault(const Constant(0))();
+  TextColumn get note => text().withDefault(const Constant(''))();
+  TextColumn get url => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
 @DataClassName('AiSummaryRow')
 class AiSummaries extends Table {
   TextColumn get id => text()();
@@ -225,6 +240,7 @@ class UserSettingsRows extends Table {
     DailyReadingRecords,
     Characters,
     CharacterEvents,
+    Bookmarks,
     AiSummaries,
     ReadingQueue,
     Devices,
@@ -236,7 +252,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? e]) : super(e ?? driftDatabase(name: 'bl_reader'));
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   /// Adds [column] to [table] only if the table doesn't already have it.
   Future<void> _addColumnIfMissing(
@@ -284,6 +300,12 @@ class AppDatabase extends _$AppDatabase {
             await _addColumnIfMissing(m, characters, characters.age);
             await _addColumnIfMissing(m, characters, characters.appearance);
             await _addColumnIfMissing(m, characters, characters.notes);
+          }
+          if (from < 12) {
+            final exists = await customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bookmarks'",
+            ).get();
+            if (exists.isEmpty) await m.createTable(bookmarks);
           }
         },
       );

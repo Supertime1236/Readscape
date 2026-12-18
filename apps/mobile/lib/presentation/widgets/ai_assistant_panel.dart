@@ -60,10 +60,17 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
           .where((c) => (c.lastSeenChapter ?? 0) <= story.spoilerBoundary)
           .map((c) => '${c.name} (chap ${c.lastSeenChapter ?? c.firstAppearance ?? '?'})')
           .toList();
+      // Scenes bookmarked in the reader. Anything past the chapter you have
+      // actually read is left out so the AI can't spoil you.
+      final marks = (await ref.read(bookmarkRepositoryProvider).forStory(story.id))
+          .where((b) => b.chapter != null && b.chapter! <= story.spoilerBoundary)
+          .map((b) => b.note.trim().isEmpty ? b.label : '${b.label}: ${b.note.trim()}')
+          .toList();
       final ctx = contextFromStory(
         story,
         question: action == _AiAction.ask ? question : null,
         characters: lines,
+        bookmarks: marks,
       );
       final preferred = settings.allowCloudAi ? settings.aiProviderId : 'local';
       final answer = await ref.read(aiServiceProvider).run(preferred, (p) {

@@ -57,8 +57,12 @@ final characterRepositoryProvider = Provider<CharacterRepository>((ref) {
   return DriftCharacterRepository(ref.watch(databaseProvider));
 });
 
+final bookmarkRepositoryProvider = Provider<BookmarkRepository>((ref) {
+  return DriftBookmarkRepository(ref.watch(databaseProvider));
+});
+
 final exportRepositoryProvider = Provider<ExportRepository>((ref) {
-  return DriftExportRepository(ref.watch(storyRepositoryProvider));
+  return DriftExportRepository(ref.watch(databaseProvider), ref.watch(storyRepositoryProvider));
 });
 
 final storiesProvider = StreamProvider<List<Story>>((ref) {

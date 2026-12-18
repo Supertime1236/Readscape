@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/time/clock.dart';
@@ -437,42 +438,90 @@ class DriftCharacterRepository implements CharacterRepository {
   }
 }
 
+class DriftBookmarkRepository implements BookmarkRepository {
+  DriftBookmarkRepository(this._db);
+  final AppDatabase _db;
+
+  StoryBookmark _map(BookmarkRow r) => StoryBookmark(
+        id: r.id,
+        storyId: r.storyId,
+        chapter: r.chapter,
+        percent: r.percent,
+        note: r.note,
+        url: r.url,
+        createdAt: r.createdAt,
+      );
+
+  SimpleSelectStatement<$BookmarksTable, BookmarkRow> _query(String storyId) {
+    return _db.select(_db.bookmarks)
+      ..where((t) => t.storyId.equals(storyId))
+      ..orderBy([(t) => OrderingTerm.asc(t.chapter), (t) => OrderingTerm.asc(t.percent)]);
+  }
+
+  @override
+  Stream<List<StoryBookmark>> watchForStory(String storyId) =>
+      _query(storyId).watch().map((rows) => rows.map(_map).toList());
+
+  @override
+  Future<List<StoryBookmark>> forStory(String storyId) async =>
+      (await _query(storyId).get()).map(_map).toList();
+
+  @override
+  Future<void> add(StoryBookmark b) async {
+    await _db.into(_db.bookmarks).insertOnConflictUpdate(
+          BookmarksCompanion.insert(
+            id: b.id,
+            storyId: b.storyId,
+            chapter: Value(b.chapter),
+            percent: Value(b.percent),
+            note: Value(b.note),
+            url: Value(b.url),
+            createdAt: b.createdAt,
+          ),
+        );
+  }
+
+  @override
+  Future<void> delete(String id) async {
+    await (_db.delete(_db.bookmarks)..where((t) => t.id.equals(id))).go();
+  }
+}
+
+/// Full backup / restore as one JSON file.
+///
+/// Version 2 holds stories, characters (and their events), reading history,
+/// reading sessions, scene bookmarks, and the things the in-app browser keeps
+/// in SharedPreferences (scroll position per chapter, where to resume each
+/// story). Settings and API keys are NOT included. Restoring merges: rows with
+/// the same id are replaced, everything else on the phone stays.
+/// Version 1 files (stories only) can still be restored.
 class DriftExportRepository implements ExportRepository {
-  DriftExportRepository(this._stories);
+  DriftExportRepository(this._db, this._stories);
+  final AppDatabase _db;
   final StoryRepository _stories;
+
+  static const _scrollKey = 'bl_scroll_ratios';
+  static const _resumePrefix = 'bl_resume_';
 
   @override
   Future<String> exportLibraryJson() async {
-    final all = await _stories.getAll();
-    final payload = {
-      'version': 1,
+    final prefs = await SharedPreferences.getInstance();
+    final scroll = prefs.getString(_scrollKey);
+    final payload = <String, Object?>{
+      'app': 'readscape',
+      'version': 2,
       'exportedAt': DateTime.now().toIso8601String(),
-      'stories': all
-          .map(
-            (s) => {
-              'id': s.id,
-              'title': s.title,
-              'alternativeTitles': s.alternativeTitles,
-              'cover': s.cover,
-              'author': s.author,
-              'artist': s.artist,
-              'status': s.status.name,
-              'totalChapters': s.totalChapters,
-              'currentChapter': s.currentChapter,
-              'lastReadChapter': s.lastReadChapter,
-              'lastReadAt': s.lastReadAt?.toIso8601String(),
-              'rating': s.rating,
-              'tags': s.tags,
-              'notes': s.notes,
-              'sourceWebsite': s.sourceWebsite,
-              'sourceUrl': s.sourceUrl,
-              'favorite': s.favorite,
-              'perStoryDailyLimit': s.perStoryDailyLimit,
-              'customStatusLabel': s.customStatusLabel,
-              'notionPageId': s.notionPageId,
-            },
-          )
-          .toList(),
+      'stories': [for (final r in await _db.select(_db.stories).get()) r.toJson()],
+      'characters': [for (final r in await _db.select(_db.characters).get()) r.toJson()],
+      'characterEvents': [for (final r in await _db.select(_db.characterEvents).get()) r.toJson()],
+      'readingHistory': [for (final r in await _db.select(_db.readingHistory).get()) r.toJson()],
+      'readingSessions': [for (final r in await _db.select(_db.readingSessions).get()) r.toJson()],
+      'bookmarks': [for (final r in await _db.select(_db.bookmarks).get()) r.toJson()],
+      'scrollPositions': scroll == null ? <String, Object?>{} : jsonDecode(scroll),
+      'resumeUrls': {
+        for (final k in prefs.getKeys())
+          if (k.startsWith(_resumePrefix) && prefs.getString(k) != null) k: prefs.getString(k),
+      },
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
@@ -480,6 +529,60 @@ class DriftExportRepository implements ExportRepository {
   @override
   Future<void> importLibraryJson(String json) async {
     final raw = jsonDecode(json) as Map<String, dynamic>;
+    if ((raw['version'] as num?) != 2) {
+      await _importV1(raw);
+      return;
+    }
+
+    List<Map<String, dynamic>> rows(String key) =>
+        [for (final m in (raw[key] as List?) ?? const []) m as Map<String, dynamic>];
+
+    await _db.transaction(() async {
+      await _db.batch((b) {
+        for (final m in rows('stories')) {
+          b.insert(_db.stories, StoryRow.fromJson(m), mode: InsertMode.insertOrReplace);
+        }
+        for (final m in rows('characters')) {
+          b.insert(_db.characters, CharacterRow.fromJson(m), mode: InsertMode.insertOrReplace);
+        }
+        for (final m in rows('characterEvents')) {
+          b.insert(_db.characterEvents, CharacterEventRow.fromJson(m), mode: InsertMode.insertOrReplace);
+        }
+        for (final m in rows('readingHistory')) {
+          b.insert(_db.readingHistory, ReadingHistoryRow.fromJson(m), mode: InsertMode.insertOrReplace);
+        }
+        for (final m in rows('readingSessions')) {
+          b.insert(_db.readingSessions, ReadingSessionRow.fromJson(m), mode: InsertMode.insertOrReplace);
+        }
+        for (final m in rows('bookmarks')) {
+          b.insert(_db.bookmarks, BookmarkRow.fromJson(m), mode: InsertMode.insertOrReplace);
+        }
+      });
+    });
+
+    final prefs = await SharedPreferences.getInstance();
+    final scroll = raw['scrollPositions'];
+    if (scroll is Map && scroll.isNotEmpty) {
+      final current = prefs.getString(_scrollKey);
+      final merged = <String, dynamic>{
+        if (current != null) ...(jsonDecode(current) as Map<String, dynamic>),
+        ...scroll.cast<String, dynamic>(),
+      };
+      await prefs.setString(_scrollKey, jsonEncode(merged));
+    }
+    final resume = raw['resumeUrls'];
+    if (resume is Map) {
+      for (final e in resume.entries) {
+        final key = '${e.key}';
+        if (key.startsWith(_resumePrefix) && e.value is String) {
+          await prefs.setString(key, e.value as String);
+        }
+      }
+    }
+  }
+
+  /// Old backups: a list of stories with a handful of fields.
+  Future<void> _importV1(Map<String, dynamic> raw) async {
     final list = raw['stories'] as List<dynamic>? ?? [];
     for (final item in list) {
       final m = item as Map<String, dynamic>;

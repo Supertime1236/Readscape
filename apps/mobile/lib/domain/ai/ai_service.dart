@@ -14,6 +14,7 @@ class AIContext {
     this.userQuestion,
     this.notes,
     this.knownCharacterLines = const [],
+    this.bookmarkLines = const [],
   });
 
   final String story;
@@ -23,6 +24,10 @@ class AIContext {
   final String? userQuestion;
   final String? notes;
   final List<String> knownCharacterLines;
+
+  /// Scenes the reader bookmarked ("Chap 26 · 65%: note"), only from the part
+  /// they have already read.
+  final List<String> bookmarkLines;
 
   SpoilerBoundary get guard => SpoilerBoundary(spoilerBoundary);
 
@@ -199,6 +204,12 @@ class LocalAIProvider implements AIProvider {
     } else {
       buf.writeln('Sự kiện quan trọng: chưa có notes. Hãy ghi vài dòng sau khi đọc.');
     }
+    if (context.bookmarkLines.isNotEmpty) {
+      buf.writeln('Cảnh bạn đã đánh dấu:');
+      for (final line in context.bookmarkLines) {
+        buf.writeln('- $line');
+      }
+    }
     buf.writeln('Bạn đã đọc đến chapter ${context.spoilerBoundary}.');
     return AIAnswer(text: buf.toString().trim());
   }
@@ -351,7 +362,8 @@ class CloudAIProvider implements AIProvider {
   Future<AIAnswer> generateSummary(AIContext context) => _complete(
         system: _systemPrompt(context),
         user: 'Tóm tắt ngắn gọn những gì tôi đã đọc, chỉ dựa trên notes dưới đây. '
-            'Không thêm tình tiết tôi chưa cung cấp.\n\nNotes: ${context.notes ?? '(trống)'}',
+            'Không thêm tình tiết tôi chưa cung cấp.\n\nNotes: ${context.notes ?? '(trống)'}'
+            '${_bookmarkBlock(context)}',
       );
 
   @override
@@ -360,7 +372,8 @@ class CloudAIProvider implements AIProvider {
         user: 'Viết đoạn recap 2-5 dòng trước khi đọc chapter ${context.currentChapter + 1}, '
             'dựa trên notes và danh sách nhân vật. Không bịa thêm sự kiện.\n\n'
             'Nhân vật: ${context.knownCharacterLines.isEmpty ? '(chưa có)' : context.knownCharacterLines.join('; ')}\n'
-            'Notes: ${context.notes ?? '(trống)'}',
+            'Notes: ${context.notes ?? '(trống)'}'
+            '${_bookmarkBlock(context)}',
       );
 
   @override
@@ -388,7 +401,7 @@ class CloudAIProvider implements AIProvider {
     return _complete(
       system: '${_systemPrompt(context)} Nếu câu hỏi liên quan tới nội dung sau chapter '
           '${context.spoilerBoundary}, hãy từ chối trả lời thay vì đoán.',
-      user: '$question\n\nNotes tôi đã ghi: ${context.notes ?? '(trống)'}',
+      user: '$question\n\nNotes tôi đã ghi: ${context.notes ?? '(trống)'}${_bookmarkBlock(context)}',
     );
   }
 
@@ -545,7 +558,19 @@ String? _stringifyContent(Object? content) {
   return null;
 }
 
-AIContext contextFromStory(Story story, {String? question, List<String> characters = const []}) {
+/// Bookmarked scenes as an extra block for cloud prompts ('' when there are none).
+String _bookmarkBlock(AIContext context) {
+  if (context.bookmarkLines.isEmpty) return '';
+  return '\n\nCảnh tôi đã đánh dấu (mốc quan trọng, nằm trong phần đã đọc):\n'
+      '${context.bookmarkLines.map((l) => '- $l').join('\n')}';
+}
+
+AIContext contextFromStory(
+  Story story, {
+  String? question,
+  List<String> characters = const [],
+  List<String> bookmarks = const [],
+}) {
   final boundary = story.spoilerBoundary;
   final current = story.currentChapter ?? boundary;
   final read = [for (var i = 1; i <= boundary; i++) i];
@@ -557,5 +582,6 @@ AIContext contextFromStory(Story story, {String? question, List<String> characte
     userQuestion: question,
     notes: story.notes,
     knownCharacterLines: characters,
+    bookmarkLines: bookmarks,
   );
 }

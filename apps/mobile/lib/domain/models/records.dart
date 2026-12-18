@@ -262,3 +262,28 @@ class DeviceProgressView {
   final DateTime lastSeenAt;
   final bool confirmed;
 }
+
+/// A scene the reader flagged while reading: "Chap 26 · 65%" plus a short note.
+class StoryBookmark {
+  const StoryBookmark({
+    required this.id,
+    required this.storyId,
+    this.chapter,
+    this.percent = 0,
+    this.note = '',
+    this.url,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String storyId;
+  final int? chapter;
+
+  /// 0..100, how far down the chapter the scene is.
+  final int percent;
+  final String note;
+  final String? url;
+  final DateTime createdAt;
+
+  String get label => '${chapter == null ? 'Trang' : 'Chap $chapter'} · $percent%';
+}

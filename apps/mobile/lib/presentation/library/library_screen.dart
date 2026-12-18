@@ -12,6 +12,16 @@ import 'add_story_sheet.dart';
 import 'cover_repair_dialog.dart';
 import 'story_detail_screen.dart';
 
+enum _LibrarySort {
+  defaultOrder('Mặc định'),
+  recent('Đọc gần nhất'),
+  highestChapter('Chap cao nhất'),
+  longestUnread('Lâu chưa đọc');
+
+  const _LibrarySort(this.label);
+  final String label;
+}
+
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
@@ -24,6 +34,37 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   StoryStatus? _statusFilter;
   String _query = '';
   bool _syncing = false;
+  _LibrarySort _sort = _LibrarySort.defaultOrder;
+  bool _onlyFavorite = false;
+  final _tagFilter = <String>{}; // a story must have ALL the selected tags
+
+  void _sortStories(List<Story> list) {
+    int chap(Story s) => s.lastReadChapter ?? s.currentChapter ?? 0;
+    switch (_sort) {
+      case _LibrarySort.defaultOrder:
+        return;
+      case _LibrarySort.recent:
+        // Never-read stories go last.
+        list.sort((a, b) {
+          final x = a.lastReadAt, y = b.lastReadAt;
+          if (x == null && y == null) return b.updatedAt.compareTo(a.updatedAt);
+          if (x == null) return 1;
+          if (y == null) return -1;
+          return y.compareTo(x);
+        });
+      case _LibrarySort.highestChapter:
+        list.sort((a, b) => chap(b).compareTo(chap(a)));
+      case _LibrarySort.longestUnread:
+        // Oldest last-read date first; stories never read go last.
+        list.sort((a, b) {
+          final x = a.lastReadAt, y = b.lastReadAt;
+          if (x == null && y == null) return 0;
+          if (x == null) return 1;
+          if (y == null) return -1;
+          return x.compareTo(y);
+        });
+    }
+  }
 
   /// Two-way sync with Notion, then the list refreshes by itself (it watches
   /// the database). Used by the app bar button and pull-to-refresh.
@@ -101,8 +142,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           story.title.toLowerCase().contains(normalizedQuery) ||
           (story.author ?? '').toLowerCase().contains(normalizedQuery) ||
           (story.customStatusLabel ?? '').toLowerCase().contains(normalizedQuery);
-      return matchesFilter && matchesStatus && matchesQuery;
+      final matchesFavorite = !_onlyFavorite || story.favorite;
+      final matchesTags = _tagFilter.every(story.tags.contains);
+      return matchesFilter && matchesStatus && matchesQuery && matchesFavorite && matchesTags;
     }).toList();
+    _sortStories(filtered);
+
+    // Tags in the library, most used first.
+    final tagCounts = <String, int>{};
+    for (final s in stories) {
+      for (final t in s.tags) {
+        final tag = t.trim();
+        if (tag.isNotEmpty) tagCounts[tag] = (tagCounts[tag] ?? 0) + 1;
+      }
+    }
+    final allTags = tagCounts.keys.toList()
+      ..sort((a, b) {
+        final byCount = tagCounts[b]!.compareTo(tagCounts[a]!);
+        return byCount != 0 ? byCount : a.compareTo(b);
+      });
 
     return Scaffold(
       appBar: AppBar(
@@ -207,9 +265,62 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ],
             ),
           ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: [
+                PopupMenuButton<_LibrarySort>(
+                  tooltip: 'Sắp xếp',
+                  initialValue: _sort,
+                  onSelected: (v) => setState(() => _sort = v),
+                  itemBuilder: (_) => [
+                    for (final s in _LibrarySort.values)
+                      CheckedPopupMenuItem(value: s, checked: s == _sort, child: Text(s.label)),
+                  ],
+                  child: Chip(
+                    avatar: const Icon(Icons.sort, size: 18),
+                    label: Text(_sort.label),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
+                  avatar: Icon(
+                    _onlyFavorite ? Icons.favorite : Icons.favorite_border,
+                    size: 18,
+                    color: const Color(0xFFFF4D8D),
+                  ),
+                  label: const Text('Yêu thích'),
+                  selected: _onlyFavorite,
+                  onSelected: (v) => setState(() => _onlyFavorite = v),
+                ),
+                for (final tag in allTags)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: FilterChip(
+                      label: Text('#$tag'),
+                      selected: _tagFilter.contains(tag),
+                      onSelected: (on) => setState(() {
+                        if (on) {
+                          _tagFilter.add(tag);
+                        } else {
+                          _tagFilter.remove(tag);
+                        }
+                      }),
+                    ),
+                  ),
+              ],
+            ),
+          ),
           Expanded(
             child: filtered.isEmpty
-                ? const Center(child: Text('Thư viện trống. Thêm truyện hoặc dán URL.'))
+                ? Center(
+                    child: Text(
+                      stories.isEmpty
+                          ? 'Thư viện trống. Thêm truyện hoặc dán URL.'
+                          : 'Không có truyện nào khớp bộ lọc.',
+                    ),
+                  )
                 : RefreshIndicator(
                     onRefresh: _syncNotion,
                     child: ListView.builder(

@@ -16,6 +16,7 @@ import '../widgets/ai_assistant_panel.dart';
 import '../widgets/character_avatar.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/story_avatar.dart';
+import '../reading/in_app_browser_screen.dart';
 import 'character_profile_screen.dart';
 import 'cover_picker_screen.dart';
 
@@ -214,6 +215,7 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
           const SizedBox(height: 8),
           _NotesField(story: story),
           const SizedBox(height: 16),
+          _BookmarksSection(story: story),
           sessions.when(
             data: (list) {
               final views = list
@@ -772,6 +774,68 @@ class _CharacterTile extends StatelessWidget {
         ],
       ),
       trailing: const Icon(Icons.chevron_right),
+    );
+  }
+}
+
+final _storyBookmarks = StreamProvider.family<List<StoryBookmark>, String>((ref, storyId) {
+  return ref.watch(bookmarkRepositoryProvider).watchForStory(storyId);
+});
+
+/// Scenes saved from the reader. Tap one to reopen that page at that spot.
+class _BookmarksSection extends ConsumerWidget {
+  const _BookmarksSection({required this.story});
+
+  final Story story;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final list = ref.watch(_storyBookmarks(story.id)).value ?? const <StoryBookmark>[];
+    if (list.isEmpty) return const SizedBox.shrink();
+    final repo = ref.read(bookmarkRepositoryProvider);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Cảnh đã lưu (${list.length})', style: Theme.of(context).textTheme.titleMedium),
+          for (final b in list)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.bookmark_outline),
+              title: Text(b.label),
+              subtitle: b.note.isEmpty ? null : Text(b.note, maxLines: 2, overflow: TextOverflow.ellipsis),
+              onTap: () {
+                if (b.url == null) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => InAppBrowserScreen(
+                      initialStory: story,
+                      startUrl: b.url,
+                      startRatio: b.percent / 100,
+                    ),
+                  ),
+                );
+              },
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline),
+                tooltip: 'Xoá cảnh',
+                onPressed: () {
+                  repo.delete(b.id);
+                  ScaffoldMessenger.of(context)
+                    ..clearSnackBars()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: const Text('Đã xoá cảnh.'),
+                        action: SnackBarAction(label: 'Hoàn tác', onPressed: () => repo.add(b)),
+                      ),
+                    );
+                },
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

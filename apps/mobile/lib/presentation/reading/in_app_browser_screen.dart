@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
+import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
 import '../../domain/services/url_import_service.dart';
 import 'reader_scripts.dart';
@@ -68,9 +70,19 @@ import 'reader_scripts.dart';
 ///   chapter is remembered, and the next chapter is warmed up in a hidden
 ///   WebView while you read.
 class InAppBrowserScreen extends ConsumerStatefulWidget {
-  const InAppBrowserScreen({super.key, required this.initialStory});
+  const InAppBrowserScreen({
+    super.key,
+    required this.initialStory,
+    this.startUrl,
+    this.startRatio,
+  });
 
   final Story initialStory;
+
+  /// Open this page instead of the saved resume point (used by bookmarks),
+  /// scrolled to [startRatio] (0..1) once it has loaded.
+  final String? startUrl;
+  final double? startRatio;
 
   @override
   ConsumerState<InAppBrowserScreen> createState() => _InAppBrowserScreenState();
@@ -112,6 +124,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   int _storyImageCount = 0;
   bool _atEnd = false;
   bool _endApplied = false;
+  double _scrollRatio = 0; // 0..1, last reported position on this page
+  bool _usedStartRatio = false;
   bool _exiting = false;
 
   // Hidden second WebView that warms up the next chapter (HTML, JS, first
@@ -302,6 +316,65 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     _js('window.__blr&&window.__blr.setAutoScroll($speed)');
   }
 
+  /// Quick bookmark of the scene on screen: "Chap 26 · 65%" plus a short note.
+  Future<void> _saveBookmark() async {
+    final url = _currentUrl;
+    if (url == null) return;
+    final chapter = _pageChapter ?? _chapterOf(url) ?? _activeStory.currentChapter;
+    final percent = (_scrollRatio * 100).round().clamp(0, 100);
+    final label = '${chapter == null ? 'Trang này' : 'Chap $chapter'} · $percent%';
+    final note = TextEditingController();
+    final saved = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Lưu cảnh: $label', style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            TextField(
+              controller: note,
+              autofocus: true,
+              maxLength: 160,
+              maxLines: 2,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+              decoration: const InputDecoration(
+                hintText: 'Ghi chú ngắn (không bắt buộc)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(ctx, note.text),
+                child: const Text('Lưu'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    // The sheet is still animating out; dispose after it is gone.
+    Future.delayed(const Duration(milliseconds: 500), note.dispose);
+    if (saved == null) return;
+    await ref.read(bookmarkRepositoryProvider).add(
+          StoryBookmark(
+            id: const Uuid().v4(),
+            storyId: _activeStory.id,
+            chapter: chapter,
+            percent: percent,
+            note: saved.trim(),
+            url: url,
+            createdAt: DateTime.now(),
+          ),
+        );
+    if (mounted) setState(() => _toast = 'Đã lưu cảnh $label.');
+  }
+
   /// The in-app browser keeps its own cookies/cache/storage, separate from
   /// Chrome's (it never writes to Chrome's history).
   Future<void> _clearWebData() async {
@@ -339,6 +412,13 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   /// (edited by hand or synced from Notion).
   Future<void> _start(String? sourceUrl) async {
     var url = sourceUrl;
+    final forced = widget.startUrl;
+    if (forced != null) {
+      final host = Uri.tryParse(forced)?.host;
+      if (host != null && host.isNotEmpty) _allowedSites.add(_siteOf(host));
+      _controller.loadRequest(Uri.parse(forced));
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getString('$_resumePrefix${_activeStory.id}');
@@ -380,6 +460,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     _adsHidden = 0;
     _atEnd = false;
     _endApplied = false;
+    _scrollRatio = 0;
     _autoScrolling = false;
     // The page we warmed up is now the visible one: free the hidden WebView.
     if (_preloadedUrl != null && _samePage(url, _preloadedUrl!)) {
@@ -470,6 +551,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     final vh = (m['vh'] as num).toDouble();
     if (max <= vh) return; // shorter than two screens: not a chapter body
     final r = (y / max).clamp(0.0, 1.0).toDouble();
+    _scrollRatio = r;
     final atEnd = r >= 0.9;
     if (atEnd != _atEnd) setState(() => _atEnd = atEnd);
     _rememberScroll(m['url'] as String, r);
@@ -566,6 +648,14 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   }
 
   Future<void> _restoreScroll(String url) async {
+    // Opened from a bookmark: go to the saved spot, not the last position.
+    final start = widget.startUrl;
+    final forced = widget.startRatio;
+    if (!_usedStartRatio && forced != null && start != null && _samePage(url, start)) {
+      _usedStartRatio = true;
+      _js('window.__blr&&window.__blr.restore($forced)');
+      return;
+    }
     final ratio = (await _scrollStore)[_scrollKey(url)];
     if (ratio == null || !mounted || _currentUrl != url) return;
     _js('window.__blr&&window.__blr.restore($ratio)');
@@ -1012,6 +1102,14 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
               color: _autoScrolling ? scheme.primary : null,
             ),
             onPressed: _toggleAutoScroll,
+          ),
+          IconButton(
+            tooltip: 'Lưu cảnh đang xem',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.bookmark_add_outlined, size: 19),
+            onPressed: _saveBookmark,
           ),
           IconButton(
             tooltip: 'Quảng cáo & trang bị chặn',
