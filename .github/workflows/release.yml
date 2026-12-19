@@ -1,0 +1,66 @@
+# Builds a signed APK and publishes it as a GitHub Release when you push a tag:
+#   git tag v1.1.0 && git push origin v1.1.0
+# The app checks these releases for updates (Cài đặt > Kiểm tra cập nhật).
+#
+# One-time setup: GitHub repo > Settings > Secrets and variables > Actions, add
+#   ANDROID_KEYSTORE_BASE64  the keystore file as base64
+#   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, ANDROID_KEY_ALIAS
+# Every release MUST be signed with the same key as the app already installed,
+# otherwise Android refuses to update it in place. To keep updating a build
+# installed with `flutter run`, use your debug keystore
+# (Windows: %USERPROFILE%\.android\debug.keystore, password "android",
+# alias "androiddebugkey").
+name: Release APK
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > android/release.keystore
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=%s\n' \
+            "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" "$PWD/android/release.keystore" \
+            > android/key.properties
+
+      # build-name comes from the tag (v1.2.0 -> 1.2.0); build-number must keep
+      # growing so Android accepts the update.
+      - name: Build APK
+        run: flutter build apk --release --build-name="${GITHUB_REF_NAME#v}" --build-number="$(date +%s)"
+
+      - name: Name the file
+        run: cp build/app/outputs/flutter-apk/app-release.apk "readscape-${GITHUB_REF_NAME}.apk"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: apps/mobile/readscape-${{ github.ref_name }}.apk
+          generate_release_notes: true
