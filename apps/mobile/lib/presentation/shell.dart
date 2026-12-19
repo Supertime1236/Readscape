@@ -8,12 +8,14 @@ import '../application/notion_two_way_sync.dart';
 import '../application/reading_timer_controller.dart';
 import '../core/di/providers.dart';
 import '../core/system_overlay.dart';
+import '../domain/services/update_service.dart';
 import '../domain/models/enums.dart';
 import '../domain/models/story.dart';
 import 'home/home_screen.dart';
 import 'library/library_screen.dart';
 import 'reading/reading_screen.dart';
 import 'settings/settings_screen.dart';
+import 'widgets/update_dialog.dart';
 import 'statistics/statistics_screen.dart';
 
 class AppShell extends ConsumerStatefulWidget {
@@ -29,6 +31,13 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
   Timer? _syncDebounce;
   Timer? _syncPeriodic;
 
+  /// Looks for a newer release on GitHub (at most every 12 hours).
+  Future<void> _checkForUpdate() async {
+    final info = await UpdateService().checkOnStartup();
+    if (info == null || !mounted) return;
+    await showUpdateDialog(context, info);
+  }
+
   static const _pages = [
     HomeScreen(),
     LibraryScreen(),
@@ -42,6 +51,7 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _startAutoSync();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdate());
     if (!Platform.isAndroid) return;
 
     SystemOverlayController.init();

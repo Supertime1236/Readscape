@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../application/notion_two_way_sync.dart';
@@ -14,6 +15,8 @@ import '../../domain/ai/ai_service.dart';
 import '../../domain/ai/model_list_service.dart';
 import '../../domain/models/records.dart';
 import '../notion/notion_sync_screen.dart';
+import '../../domain/services/update_service.dart';
+import '../widgets/update_dialog.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -36,6 +39,23 @@ class SettingsScreen extends ConsumerWidget {
       );
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Sao lưu bị lỗi: $e')));
+    }
+  }
+
+  Future<void> _checkUpdate(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('Đang kiểm tra bản mới trên GitHub...')));
+    try {
+      final info = await UpdateService().latestIfNewer();
+      messenger.hideCurrentSnackBar();
+      if (info == null) {
+        messenger.showSnackBar(const SnackBar(content: Text('Bạn đang dùng bản mới nhất.')));
+        return;
+      }
+      if (context.mounted) await showUpdateDialog(context, info, canSkip: false);
+    } catch (e) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(content: Text('Không kiểm tra được: $e')));
     }
   }
 
@@ -264,6 +284,16 @@ class SettingsScreen extends ConsumerWidget {
                   'Gộp vào dữ liệu hiện có: mục trùng sẽ lấy bản trong file, mục khác giữ nguyên.',
                 ),
                 onTap: () => _restore(context, ref),
+              ),
+              ListTile(
+                leading: const Icon(Icons.system_update_alt),
+                title: const Text('Kiểm tra cập nhật'),
+                subtitle: FutureBuilder<PackageInfo>(
+                  future: PackageInfo.fromPlatform(),
+                  builder: (context, snap) =>
+                      Text('Phiên bản hiện tại: ${snap.data?.version ?? '...'} · bản mới lấy từ GitHub Releases'),
+                ),
+                onTap: () => _checkUpdate(context),
               ),
               ListTile(
                 title: const Text('Delete reading history'),
