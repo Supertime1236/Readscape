@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/di/providers.dart';
+import '../domain/ai/builtin_ai.dart';
 import '../domain/ai/story_knowledge_service.dart';
 import '../domain/models/records.dart';
 import '../domain/models/source_character.dart';
@@ -21,11 +22,11 @@ final jikanServiceProvider = Provider<JikanService>((ref) {
 Future<StoryKnowledgeService?> loadKnowledgeService(Ref ref) async {
   final s = await ref.read(settingsRepositoryProvider).get();
   if (!s.allowCloudAi || !s.allowAiMetadata) return null;
-  final model = s.aiModel == 'on-device-notes' ? '' : s.aiModel;
+  final ai = effectiveAi(s);
   final service = StoryKnowledgeService(
-    endpoint: s.cloudAiEndpoint,
-    apiKey: s.cloudAiKey,
-    model: model,
+    endpoint: ai.endpoint,
+    apiKey: ai.apiKey,
+    model: ai.model == 'on-device-notes' ? '' : ai.model,
   );
   return service.isConfigured ? service : null;
 }

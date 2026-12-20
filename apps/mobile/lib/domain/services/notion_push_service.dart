@@ -54,6 +54,11 @@ class NotionPushService {
       }
     }
 
+    final url = (story.sourceUrl ?? '').trim();
+    if (url.isNotEmpty && types[mapping.urlProp] == 'url') {
+      properties[mapping.urlProp] = notionPropertyPayload(type: 'url', value: url);
+    }
+
     properties.removeWhere((_, v) => v is Map && v.isEmpty);
     if (properties.isEmpty) {
       return const NotionPushResult(ok: false, message: 'Không có trường nào để cập nhật.');

@@ -1,3 +1,7 @@
 name = "readscape-oauth"
 main = "index.js"
 compatibility_date = "2024-11-01"
+
+# AI miễn phí của Cloudflare (Workers AI). Có thể bỏ nếu dùng GROQ_API_KEY.
+[ai]
+binding = "AI"

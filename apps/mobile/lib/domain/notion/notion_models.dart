@@ -61,6 +61,7 @@ class NotionFieldMapping {
     this.genresProp = 'Genres',
     this.platformProp = 'Platform',
     this.ratingProp = 'Valuation',
+    this.urlProp = 'URL',
   });
 
   final String titleProp;
@@ -71,6 +72,8 @@ class NotionFieldMapping {
   final String genresProp;
   final String platformProp;
   final String ratingProp;
+  /// Cột kiểu URL chứa link đọc truyện.
+  final String urlProp;
 
   Map<String, dynamic> toJson() => {
         'titleProp': titleProp,
@@ -81,6 +84,7 @@ class NotionFieldMapping {
         'genresProp': genresProp,
         'platformProp': platformProp,
         'ratingProp': ratingProp,
+        'urlProp': urlProp,
       };
 
   factory NotionFieldMapping.fromJson(Map<String, dynamic> json) {
@@ -94,6 +98,7 @@ class NotionFieldMapping {
       genresProp: json['genresProp'] as String? ?? d.genresProp,
       platformProp: json['platformProp'] as String? ?? d.platformProp,
       ratingProp: json['ratingProp'] as String? ?? d.ratingProp,
+      urlProp: json['urlProp'] as String? ?? d.urlProp,
     );
   }
 
@@ -106,6 +111,7 @@ class NotionFieldMapping {
     String? genresProp,
     String? platformProp,
     String? ratingProp,
+    String? urlProp,
   }) {
     return NotionFieldMapping(
       titleProp: titleProp ?? this.titleProp,
@@ -116,6 +122,7 @@ class NotionFieldMapping {
       genresProp: genresProp ?? this.genresProp,
       platformProp: platformProp ?? this.platformProp,
       ratingProp: ratingProp ?? this.ratingProp,
+      urlProp: urlProp ?? this.urlProp,
     );
   }
 }

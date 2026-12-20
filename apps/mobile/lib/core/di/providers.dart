@@ -1,7 +1,6 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../domain/services/offline_service.dart';
 import '../../application/library_controller.dart';
 import '../time/clock.dart';
 import '../../data/local/app_database.dart';
@@ -10,6 +9,7 @@ import '../../data/local/notion_config_store.dart';
 import '../../data/repositories/drift_repositories.dart';
 import '../../domain/adapters/website_adapter.dart';
 import '../../domain/ai/ai_service.dart';
+import '../../domain/ai/builtin_ai.dart';
 import '../../domain/detection/chapter_detector.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/records.dart';
@@ -17,13 +17,12 @@ import '../../domain/models/story.dart';
 import '../../domain/notion/notion_service.dart';
 import '../../domain/repositories/repositories.dart';
 import '../../domain/services/cover_image_service.dart';
+import '../../domain/services/offline_service.dart';
 import '../../domain/services/reading_notification_service.dart';
 import '../../domain/services/reading_service.dart';
 import '../../domain/services/sync_conflict_resolver.dart';
 import '../../domain/services/url_import_service.dart';
 import '../../domain/services/anilist_service.dart';
-
-final offlineServiceProvider = Provider<OfflineService>((ref) => OfflineService());
 
 final clockProvider = Provider<Clock>((ref) => const Clock());
 
@@ -143,15 +142,14 @@ final urlImportServiceProvider = Provider<UrlImportService>((ref) {
   );
 });
 
+final offlineServiceProvider = Provider<OfflineService>((ref) => OfflineService());
+
 final aiServiceProvider = Provider<AIService>((ref) {
   final settings = ref.watch(settingsProvider).valueOrNull;
+  final ai = effectiveAi(settings);
   return AIService({
     'local': LocalAIProvider(),
-    'cloud': CloudAIProvider(
-      endpoint: settings?.cloudAiEndpoint ?? '',
-      apiKey: settings?.cloudAiKey,
-      model: settings?.aiModel,
-    ),
+    'cloud': CloudAIProvider(endpoint: ai.endpoint, apiKey: ai.apiKey, model: ai.model),
   });
 });
 

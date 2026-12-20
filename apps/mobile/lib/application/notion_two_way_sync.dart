@@ -256,6 +256,8 @@ class NotionTwoWaySync {
           createdAt: now,
           updatedAt: now,
           notionPageId: row.pageId,
+          sourceUrl: row.text(mapping.urlProp),
+          sourceWebsite: Uri.tryParse(row.text(mapping.urlProp) ?? '')?.host,
         );
         await repo.upsert(fresh);
         bases[fresh.id] = NotionSyncBase(chapter: notionChapter, status: notionStatus);
@@ -308,6 +310,16 @@ class NotionTwoWaySync {
         );
         fieldsPulled = true;
       }
+      // Link đọc truyện: chỉ lấp chỗ trống, không bao giờ ghi đè link đang có.
+      final appUrl = (story.sourceUrl ?? '').trim();
+      final notionUrl = row.text(mapping.urlProp);
+      if (appUrl.isEmpty && notionUrl != null) {
+        updated = updated.copyWith(
+          sourceUrl: notionUrl,
+          sourceWebsite: Uri.tryParse(notionUrl)?.host,
+        );
+        fieldsPulled = true;
+      }
       final needsLink = story.notionPageId == null || story.notionPageId!.isEmpty;
       if (needsLink) updated = updated.copyWith(notionPageId: row.pageId);
       if (fieldsPulled || needsLink) {
@@ -329,6 +341,10 @@ class NotionTwoWaySync {
           type: statusType,
           value: status.value,
         );
+      }
+
+      if (appUrl.isNotEmpty && notionUrl == null && types[mapping.urlProp] == 'url') {
+        properties[mapping.urlProp] = notionPropertyPayload(type: 'url', value: appUrl);
       }
 
       var pushOk = true;

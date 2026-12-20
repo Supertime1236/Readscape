@@ -128,9 +128,23 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
 
   Widget _tile(BuildContext context, String label, String value) {
     return Card(
-      child: ListTile(
-        title: Text(label),
-        trailing: Text(value, style: Theme.of(context).textTheme.titleMedium),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label),
+            const SizedBox(width: 16),
+            // Giá trị dài (vd. danh sách tags) tự xuống dòng thay vì ép nhãn thành cột chữ.
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.end,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

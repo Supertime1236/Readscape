@@ -28,6 +28,7 @@ class NotionImportDraft {
     required this.rating,
     required this.category,
     required this.existing,
+    this.url,
     this.selected = true,
   });
 
@@ -45,6 +46,8 @@ class NotionImportDraft {
   final double? rating;
   final String? category;
   final Story? existing;
+  /// Link đọc truyện lấy từ cột URL của Notion (nếu có).
+  final String? url;
   bool selected;
 
   bool get isNew => existing == null;
@@ -382,6 +385,7 @@ class NotionSyncController extends Notifier<NotionSyncState> {
           platform: row.text(mapping.platformProp),
           rating: row.number(mapping.ratingProp),
           category: category,
+          url: row.text(mapping.urlProp),
           existing: byTitle[_normalizeTitle(title)],
         ));
       }
@@ -428,6 +432,10 @@ class NotionSyncController extends Notifier<NotionSyncState> {
           notes: notes,
           updatedAt: now,
           notionPageId: draft.row.pageId,
+          sourceUrl: (existing.sourceUrl ?? '').trim().isEmpty ? draft.url : null,
+          sourceWebsite: (existing.sourceUrl ?? '').trim().isEmpty
+              ? Uri.tryParse(draft.url ?? '')?.host
+              : null,
         );
         await repo.upsert(updated);
       } else {
@@ -444,6 +452,8 @@ class NotionSyncController extends Notifier<NotionSyncState> {
           createdAt: now,
           updatedAt: now,
           notionPageId: draft.row.pageId,
+          sourceUrl: draft.url,
+          sourceWebsite: draft.url == null ? null : Uri.tryParse(draft.url!)?.host,
         );
         await repo.upsert(story);
       }
