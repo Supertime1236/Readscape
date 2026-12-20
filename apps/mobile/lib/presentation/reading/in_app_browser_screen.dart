@@ -13,6 +13,7 @@ import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
+import '../../domain/services/offline_service.dart';
 import '../../domain/services/url_import_service.dart';
 import 'reader_scripts.dart';
 
@@ -127,6 +128,11 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   double _scrollRatio = 0; // 0..1, last reported position on this page
   bool _usedStartRatio = false;
   bool _exiting = false;
+
+  // Offline download: quality picked in the sheet, used when the page
+  // answers with its list of story image URLs.
+  OfflineQuality _dlQuality = OfflineQuality.light;
+  bool _downloading = false;
 
   // Hidden second WebView that warms up the next chapter (HTML, JS, first
   // images, Cloudflare check) so opening it is fast. The visible one covers it.
@@ -375,6 +381,75 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (mounted) setState(() => _toast = 'Đã lưu cảnh $label.');
   }
 
+  // ---- offline download ---------------------------------------------------
+
+  /// Asks for the quality (Nét / Nhẹ), then asks the page for its story images.
+  Future<void> _downloadChapter() async {
+    if (_downloading) return;
+    if (_pageChapter == null) {
+      setState(() => _toast = 'Chưa nhận diện được số chap.');
+      return;
+    }
+    final q = await showModalBottomSheet<OfflineQuality>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'Tải chap $_pageChapter để đọc ngoại tuyến',
+                style: Theme.of(ctx).textTheme.titleMedium,
+              ),
+            ),
+            for (final o in OfflineQuality.values)
+              ListTile(
+                leading: Icon(o == OfflineQuality.sharp ? Icons.hd : Icons.compress),
+                title: Text(o.label),
+                subtitle: Text(o.hint),
+                onTap: () => Navigator.pop(ctx, o),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (q == null || !mounted) return;
+    _dlQuality = q;
+    setState(() => _toast = 'Đang lấy danh sách ảnh...');
+    _js('window.__blr&&window.__blr.getImages()');
+  }
+
+  Future<void> _finishDownload(List<String> urls) async {
+    if (_downloading) return;
+    final chapter = _pageChapter;
+    final url = _currentUrl;
+    if (urls.isEmpty || chapter == null || url == null) {
+      if (mounted) setState(() => _toast = 'Không tìm thấy ảnh để tải.');
+      return;
+    }
+    _downloading = true;
+    try {
+      final ok = await ref.read(offlineServiceProvider).download(
+            storyId: _activeStory.id,
+            chapter: chapter,
+            urls: urls,
+            referer: url,
+            quality: _dlQuality,
+            onProgress: (d, t) {
+              if (mounted) setState(() => _toast = 'Đang tải chap $chapter: $d/$t');
+            },
+          );
+      if (mounted) {
+        setState(() => _toast =
+            'Đã tải chap $chapter (${_dlQuality.label}, $ok/${urls.length} ảnh).');
+      }
+    } finally {
+      _downloading = false;
+    }
+  }
+
   /// The in-app browser keeps its own cookies/cache/storage, separate from
   /// Chrome's (it never writes to Chrome's history).
   Future<void> _clearWebData() async {
@@ -497,6 +572,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         if (mounted && active != _autoScrolling) {
           setState(() => _autoScrolling = active);
         }
+      } else if (m['t'] == 'images') {
+        _finishDownload([for (final u in (m['urls'] as List? ?? const [])) '$u']);
       }
     } catch (_) {
       // malformed message from a page: ignore
@@ -1079,6 +1156,14 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Tải chap này để đọc ngoại tuyến',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.download_for_offline_outlined, size: 19),
+            onPressed: _downloadChapter,
+          ),
           IconButton(
             tooltip: _cleanReader ? 'Thoát chế độ chỉ xem ảnh' : 'Chỉ xem ảnh truyện',
             visualDensity: VisualDensity.compact,

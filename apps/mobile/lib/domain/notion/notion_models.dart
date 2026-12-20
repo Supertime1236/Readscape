@@ -153,10 +153,16 @@ class NotionConfig {
     this.includedCategories = const {'Manga'},
     this.lastSyncedAt,
     this.propertyTypes = const {},
+    this.workspaceName,
+    this.databaseTitle,
   });
 
   final String? token;
   final String? databaseId;
+  /// Tên workspace Notion đã kết nối (chỉ để hiển thị).
+  final String? workspaceName;
+  /// Tên database đã chọn (chỉ để hiển thị).
+  final String? databaseTitle;
   final NotionFieldMapping fieldMapping;
   final Map<String, StoryStatus> statusMapping;
   final Map<String, StoryStatus> finalStatusMapping;
@@ -171,6 +177,9 @@ class NotionConfig {
     String? token,
     bool clearToken = false,
     String? databaseId,
+    String? databaseTitle,
+    bool clearDatabase = false,
+    String? workspaceName,
     NotionFieldMapping? fieldMapping,
     Map<String, StoryStatus>? statusMapping,
     Map<String, StoryStatus>? finalStatusMapping,
@@ -180,7 +189,9 @@ class NotionConfig {
   }) {
     return NotionConfig(
       token: clearToken ? null : (token ?? this.token),
-      databaseId: databaseId ?? this.databaseId,
+      databaseId: clearDatabase ? null : (databaseId ?? this.databaseId),
+      databaseTitle: clearDatabase ? null : (databaseTitle ?? this.databaseTitle),
+      workspaceName: clearToken ? null : (workspaceName ?? this.workspaceName),
       fieldMapping: fieldMapping ?? this.fieldMapping,
       statusMapping: statusMapping ?? this.statusMapping,
       finalStatusMapping: finalStatusMapping ?? this.finalStatusMapping,
@@ -193,6 +204,8 @@ class NotionConfig {
   Map<String, dynamic> toJson() => {
         'token': token,
         'databaseId': databaseId,
+        'databaseTitle': databaseTitle,
+        'workspaceName': workspaceName,
         'fieldMapping': fieldMapping.toJson(),
         'statusMapping': statusMapping.map((k, v) => MapEntry(k, v.name)),
         'finalStatusMapping': finalStatusMapping.map((k, v) => MapEntry(k, v.name)),
@@ -211,6 +224,8 @@ class NotionConfig {
     return NotionConfig(
       token: json['token'] as String?,
       databaseId: json['databaseId'] as String?,
+      databaseTitle: json['databaseTitle'] as String?,
+      workspaceName: json['workspaceName'] as String?,
       fieldMapping: json['fieldMapping'] is Map<String, dynamic>
           ? NotionFieldMapping.fromJson(json['fieldMapping'] as Map<String, dynamic>)
           : const NotionFieldMapping(),
@@ -229,6 +244,40 @@ class NotionConfig {
           const {},
     );
   }
+}
+
+/// Một database mà người dùng đã cấp quyền cho app (kết quả của Notion search).
+class NotionDatabaseInfo {
+  const NotionDatabaseInfo({
+    required this.id,
+    required this.title,
+    this.url,
+    this.lastEdited,
+    this.propertyNames = const [],
+  });
+
+  final String id;
+  final String title;
+  final String? url;
+  final DateTime? lastEdited;
+  final List<String> propertyNames;
+
+  /// Số cột của mẫu "Manhwa/Manhua Track" mà database này có.
+  int matchScore(NotionFieldMapping m) {
+    final wanted = {
+      m.titleProp,
+      m.statusProp,
+      m.finalStatusProp,
+      m.categoryProp,
+      m.chaptersProp,
+      m.genresProp,
+      m.platformProp,
+      m.ratingProp,
+    };
+    return wanted.where(propertyNames.contains).length;
+  }
+
+  static const int mappingColumnCount = 8;
 }
 
 String? reverseNotionStatus({

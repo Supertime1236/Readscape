@@ -17,6 +17,7 @@ import '../widgets/character_avatar.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/story_avatar.dart';
 import '../reading/in_app_browser_screen.dart';
+import '../reading/offline_library_screen.dart';
 import 'character_profile_screen.dart';
 import 'cover_picker_screen.dart';
 
@@ -215,6 +216,19 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
           const SizedBox(height: 8),
           _NotesField(story: story),
           const SizedBox(height: 16),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.download_done),
+            title: const Text('Chap đã tải'),
+            subtitle: const Text('Đọc ngoại tuyến, xem dung lượng, xoá nhiều chap'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => OfflineLibraryScreen(storyId: story.id),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           _BookmarksSection(story: story),
           sessions.when(
             data: (list) {

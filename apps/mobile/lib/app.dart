@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
+import 'application/notion_sync_controller.dart';
 import 'presentation/incoming/incoming_url.dart';
 import 'presentation/library/add_story_sheet.dart';
+import 'presentation/notion/notion_sync_screen.dart';
 import 'presentation/shell.dart';
 import 'presentation/theme.dart';
 
@@ -58,8 +60,24 @@ class _BlReaderAppState extends ConsumerState<BlReaderApp> {
   }
 
   void _handleUri(Uri uri) {
+    // Notion đăng nhập xong sẽ gọi về blreader://notion-auth?code=...&state=...
+    if (uri.scheme == 'blreader' && uri.host == 'notion-auth') {
+      _handleNotionAuth(uri);
+      return;
+    }
     final incoming = parseIncomingPayload(uri.toString());
     if (incoming != null) _openIncoming(incoming);
+  }
+
+  void _handleNotionAuth(Uri uri) {
+    ref.read(notionSyncControllerProvider.notifier).handleAuthCallback(uri);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _nav.currentContext;
+      if (ctx == null || NotionSyncScreen.visible) return;
+      Navigator.of(ctx).push(
+        MaterialPageRoute<void>(builder: (_) => const NotionSyncScreen()),
+      );
+    });
   }
 
   void _openIncoming(IncomingUrl incoming) {
@@ -81,7 +99,7 @@ class _BlReaderAppState extends ConsumerState<BlReaderApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _nav,
-      title: 'BL Reader',
+      title: 'Readscape',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(brightness: Brightness.light),
       darkTheme: buildAppTheme(brightness: Brightness.dark),

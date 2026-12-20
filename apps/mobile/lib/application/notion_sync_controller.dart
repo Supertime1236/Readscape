@@ -1,10 +1,14 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/di/providers.dart';
 import '../domain/models/enums.dart';
 import '../domain/models/story.dart';
 import '../domain/notion/notion_models.dart';
+import '../domain/notion/notion_oauth_service.dart';
 import '../domain/notion/notion_service.dart';
 import '../domain/services/notion_push_service.dart';
 import '../domain/services/status_guesser.dart';
@@ -63,6 +67,10 @@ class NotionSyncState {
     this.error,
     this.lastImportCount,
     this.lastPushCount,
+    this.connecting = false,
+    this.loadingDatabases = false,
+    this.databases = const [],
+    this.pickerRequest = 0,
   });
 
   final NotionConfig config;
@@ -73,6 +81,13 @@ class NotionSyncState {
   final String? error;
   final int? lastImportCount;
   final int? lastPushCount;
+  /// Đang đổi mã đăng nhập lấy token sau khi quay lại từ Notion.
+  final bool connecting;
+  final bool loadingDatabases;
+  /// Các database người dùng đã cấp quyền (để chọn trong màn chọn database).
+  final List<NotionDatabaseInfo> databases;
+  /// Mỗi lần tăng lên, màn Đồng bộ Notion sẽ mở màn chọn database.
+  final int pickerRequest;
 
   NotionSyncState copyWith({
     NotionConfig? config,
@@ -84,6 +99,10 @@ class NotionSyncState {
     bool clearError = false,
     int? lastImportCount,
     int? lastPushCount,
+    bool? connecting,
+    bool? loadingDatabases,
+    List<NotionDatabaseInfo>? databases,
+    int? pickerRequest,
   }) {
     return NotionSyncState(
       config: config ?? this.config,
@@ -94,14 +113,20 @@ class NotionSyncState {
       error: clearError ? null : (error ?? this.error),
       lastImportCount: lastImportCount ?? this.lastImportCount,
       lastPushCount: lastPushCount ?? this.lastPushCount,
+      connecting: connecting ?? this.connecting,
+      loadingDatabases: loadingDatabases ?? this.loadingDatabases,
+      databases: databases ?? this.databases,
+      pickerRequest: pickerRequest ?? this.pickerRequest,
     );
   }
 }
 
 class NotionSyncController extends Notifier<NotionSyncState> {
+  Future<void>? _loaded;
+
   @override
   NotionSyncState build() {
-    Future.microtask(_loadConfig);
+    _loaded = Future.microtask(_loadConfig);
     return const NotionSyncState(config: NotionConfig());
   }
 
@@ -115,11 +140,136 @@ class NotionSyncController extends Notifier<NotionSyncState> {
     await ref.read(notionConfigStoreProvider).save(config);
   }
 
-  Future<void> updateToken(String token) =>
-      _persist(state.config.copyWith(token: token.trim()));
+  // ---------------------------------------------------------------------
+  // Kết nối Notion bằng OAuth (đăng nhập Notion, có thể bằng Google)
+  // ---------------------------------------------------------------------
 
-  Future<void> updateDatabaseId(String databaseId) =>
-      _persist(state.config.copyWith(databaseId: databaseId.trim()));
+  String _randomState() {
+    final rnd = Random.secure();
+    return List.generate(16, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  /// Mở trình duyệt tới trang đăng nhập/cấp quyền của Notion.
+  Future<void> startConnect() async {
+    final oauth = ref.read(notionOAuthServiceProvider);
+    if (!oauth.isConfigured) {
+      state = state.copyWith(
+        error: 'App chưa được cấu hình đăng nhập Notion '
+            '(thiếu NOTION_CLIENT_ID hoặc NOTION_OAUTH_WORKER_URL).',
+      );
+      return;
+    }
+    state = state.copyWith(clearError: true);
+    final st = _randomState();
+    await ref.read(notionConfigStoreProvider).savePendingAuthState(st);
+    final opened = await launchUrl(
+      oauth.authorizeUri(st),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened) {
+      state = state.copyWith(error: 'Không mở được trình duyệt để đăng nhập Notion.');
+    }
+  }
+
+  /// Gọi khi app được mở lại bằng `blreader://notion-auth?code=...&state=...`.
+  Future<void> handleAuthCallback(Uri uri) async {
+    await _loaded;
+    final store = ref.read(notionConfigStoreProvider);
+    final expected = await store.takePendingAuthState();
+    final params = uri.queryParameters;
+
+    if (params['error'] != null) {
+      state = state.copyWith(
+        error: params['error'] == 'access_denied'
+            ? 'Bạn đã từ chối cấp quyền cho app trên Notion.'
+            : 'Notion báo lỗi: ${params['error']}',
+      );
+      return;
+    }
+    final code = params['code'];
+    if (code == null || code.isEmpty || expected == null || params['state'] != expected) {
+      state = state.copyWith(
+        error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Hãy bấm "Kết nối Notion" lại.',
+      );
+      return;
+    }
+
+    state = state.copyWith(connecting: true, clearError: true);
+    try {
+      final result = await ref.read(notionOAuthServiceProvider).exchangeCode(code);
+      final sameWorkspace = state.config.workspaceName != null &&
+          state.config.workspaceName == result.workspaceName;
+      var config = state.config.copyWith(
+        token: result.accessToken,
+        workspaceName: result.workspaceName,
+      );
+      // Đổi sang workspace khác thì database cũ không còn dùng được.
+      if (!sameWorkspace) config = config.copyWith(clearDatabase: true);
+      await _persist(config);
+      state = state.copyWith(connecting: false);
+      await loadDatabases(autoPick: true);
+    } on NotionApiException catch (e) {
+      state = state.copyWith(
+        connecting: false,
+        error: 'Không đăng nhập được Notion (${e.statusCode}): ${e.message}',
+      );
+    } catch (e) {
+      state = state.copyWith(connecting: false, error: 'Lỗi đăng nhập Notion: $e');
+    }
+  }
+
+  /// Lấy danh sách database đã cấp quyền. Nếu chỉ có đúng một database và
+  /// [autoPick] bật thì chọn luôn; ngược lại mở màn chọn database.
+  Future<void> loadDatabases({bool autoPick = false}) async {
+    final token = state.config.token;
+    if (token == null || token.isEmpty) {
+      state = state.copyWith(error: 'Chưa kết nối Notion.');
+      return;
+    }
+    state = state.copyWith(loadingDatabases: true, clearError: true);
+    try {
+      final dbs = await ref.read(notionServiceProvider).searchDatabases(token: token);
+      final mapping = state.config.fieldMapping;
+      // Database giống mẫu Manhwa/Manhua Track nhất lên đầu.
+      dbs.sort((a, b) => b.matchScore(mapping).compareTo(a.matchScore(mapping)));
+      state = state.copyWith(databases: dbs, loadingDatabases: false);
+      if (dbs.isEmpty) {
+        state = state.copyWith(
+          error: 'Chưa có database nào được chia sẻ cho app. Bấm "Cấp quyền thêm" và '
+              'tick chọn trang hoặc database chứa danh sách truyện.',
+        );
+      } else if (autoPick && dbs.length == 1) {
+        await selectDatabase(dbs.first);
+      } else {
+        state = state.copyWith(pickerRequest: state.pickerRequest + 1);
+      }
+    } on NotionApiException catch (e) {
+      state = state.copyWith(
+        loadingDatabases: false,
+        error: e.statusCode == 401
+            ? 'Kết nối Notion đã hết hiệu lực. Hãy bấm "Kết nối lại".'
+            : 'Lỗi Notion API (${e.statusCode}): ${e.message}',
+      );
+    } catch (e) {
+      state = state.copyWith(loadingDatabases: false, error: 'Lỗi không xác định: $e');
+    }
+  }
+
+  Future<void> selectDatabase(NotionDatabaseInfo db) async {
+    final changed = state.config.databaseId != db.id;
+    await _persist(state.config.copyWith(databaseId: db.id, databaseTitle: db.title));
+    state = state.copyWith(
+      drafts: changed ? const [] : null,
+      clearError: true,
+    );
+  }
+
+  /// Xoá token và database đã chọn khỏi máy.
+  Future<void> disconnect() async {
+    await _persist(state.config.copyWith(clearToken: true, clearDatabase: true));
+    state = state.copyWith(drafts: const [], databases: const [], clearError: true);
+  }
 
   Future<void> updateIncludedCategories(Set<String> categories) =>
       _persist(state.config.copyWith(includedCategories: categories));
@@ -154,7 +304,7 @@ class NotionSyncController extends Notifier<NotionSyncState> {
   Future<void> fetchPreview() async {
     final config = state.config;
     if (!config.isConfigured) {
-      state = state.copyWith(error: 'Chưa nhập Token hoặc Database ID.');
+      state = state.copyWith(error: 'Chưa kết nối Notion hoặc chưa chọn database.');
       return;
     }
     state = state.copyWith(loading: true, clearError: true);
@@ -240,9 +390,9 @@ class NotionSyncController extends Notifier<NotionSyncState> {
       state = state.copyWith(
         loading: false,
         error: e.statusCode == 401
-            ? 'Token không hợp lệ hoặc đã bị thu hồi.'
+            ? 'Kết nối Notion đã hết hiệu lực. Hãy bấm "Kết nối lại".'
             : e.statusCode == 404
-                ? 'Không tìm thấy database. Kiểm tra Database ID, và nhớ mở database trong Notion → ··· → Connections → kết nối integration.'
+                ? 'Không tìm thấy database. Bấm "Đổi database", hoặc "Cấp quyền thêm" để chia sẻ lại trang chứa danh sách truyện.'
                 : 'Lỗi Notion API (${e.statusCode}): ${e.message}',
       );
     } catch (e) {
@@ -314,7 +464,7 @@ class NotionSyncController extends Notifier<NotionSyncState> {
 
   Future<int> pushLibraryProgress() async {
     if (!state.config.isConfigured) {
-      state = state.copyWith(error: 'Chưa nhập Token hoặc Database ID.');
+      state = state.copyWith(error: 'Chưa kết nối Notion hoặc chưa chọn database.');
       return 0;
     }
     state = state.copyWith(loading: true, clearError: true);

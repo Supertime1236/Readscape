@@ -15,6 +15,7 @@ import '../../domain/ai/ai_service.dart';
 import '../../domain/ai/model_list_service.dart';
 import '../../domain/models/records.dart';
 import '../notion/notion_sync_screen.dart';
+import '../reading/offline_library_screen.dart';
 import '../../domain/services/update_service.dart';
 import '../widgets/update_dialog.dart';
 
@@ -269,11 +270,20 @@ class SettingsScreen extends ConsumerWidget {
               ),
               const Divider(),
               ListTile(
+                leading: const Icon(Icons.download_done),
+                title: const Text('Chap đã tải'),
+                subtitle: const Text('Xem dung lượng, xoá nhiều chap cùng lúc.'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const OfflineLibraryScreen()),
+                ),
+              ),
+              ListTile(
                 leading: const Icon(Icons.backup_outlined),
                 title: const Text('Sao lưu toàn bộ dữ liệu'),
                 subtitle: const Text(
                   'Truyện, nhân vật, lịch sử đọc, cảnh đã lưu và vị trí cuộn trong một file JSON. '
-                  'Không gồm cài đặt và API key.',
+                  'Không gồm cài đặt, API key và chap đã tải.',
                 ),
                 onTap: () => _backup(context, ref),
               ),

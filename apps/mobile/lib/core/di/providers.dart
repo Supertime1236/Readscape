@@ -1,6 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/services/offline_service.dart';
 import '../../application/library_controller.dart';
 import '../time/clock.dart';
 import '../../data/local/app_database.dart';
@@ -21,6 +22,8 @@ import '../../domain/services/reading_service.dart';
 import '../../domain/services/sync_conflict_resolver.dart';
 import '../../domain/services/url_import_service.dart';
 import '../../domain/services/anilist_service.dart';
+
+final offlineServiceProvider = Provider<OfflineService>((ref) => OfflineService());
 
 final clockProvider = Provider<Clock>((ref) => const Clock());
 

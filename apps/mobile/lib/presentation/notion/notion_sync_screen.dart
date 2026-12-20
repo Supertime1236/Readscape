@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/notion_sync_controller.dart';
 import '../../domain/models/enums.dart';
+import '../../domain/notion/notion_database_picker_screen.dart';
 
 // Known values taken directly from the user's own Notion database, so the
 // mapping editor below doesn't need to "discover" them via an extra API call.
@@ -31,37 +31,56 @@ const _kKnownCategories = ['Manga', 'Anime', 'Live-action'];
 class NotionSyncScreen extends ConsumerStatefulWidget {
   const NotionSyncScreen({super.key});
 
+  /// Đang hiển thị trên màn hình hay không (để app.dart biết có cần mở lại
+  /// màn này khi Notion gọi về app).
+  static bool visible = false;
+
   @override
   ConsumerState<NotionSyncScreen> createState() => _NotionSyncScreenState();
 }
 
 class _NotionSyncScreenState extends ConsumerState<NotionSyncScreen> {
-  final _tokenController = TextEditingController();
-  final _databaseIdController = TextEditingController();
-  bool _obscureToken = true;
-  bool _controllersInitialized = false;
+  @override
+  void initState() {
+    super.initState();
+    NotionSyncScreen.visible = true;
+  }
 
   @override
   void dispose() {
-    _tokenController.dispose();
-    _databaseIdController.dispose();
+    NotionSyncScreen.visible = false;
     super.dispose();
   }
 
-  Future<void> _pasteToken() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim();
-    if (text == null || text.isEmpty) return;
-    _tokenController.text = text;
-    await ref.read(notionSyncControllerProvider.notifier).updateToken(text);
+  void _openPicker() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const NotionDatabasePickerScreen()),
+    );
   }
 
-  Future<void> _pasteDatabaseId() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim();
-    if (text == null || text.isEmpty) return;
-    _databaseIdController.text = text;
-    await ref.read(notionSyncControllerProvider.notifier).updateDatabaseId(text);
+  Future<void> _confirmDisconnect() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ngắt kết nối Notion?'),
+        content: const Text(
+          'App sẽ xoá token Notion khỏi máy. Truyện đã nhập vào thư viện vẫn được giữ.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Huỷ'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Ngắt kết nối'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await ref.read(notionSyncControllerProvider.notifier).disconnect();
+    }
   }
 
   @override
@@ -69,11 +88,17 @@ class _NotionSyncScreenState extends ConsumerState<NotionSyncScreen> {
     final state = ref.watch(notionSyncControllerProvider);
     final controller = ref.read(notionSyncControllerProvider.notifier);
 
-    if (state.configLoaded && !_controllersInitialized) {
-      _tokenController.text = state.config.token ?? '';
-      _databaseIdController.text = state.config.databaseId ?? '';
-      _controllersInitialized = true;
-    }
+    // Sau khi đăng nhập xong, tự mở màn chọn database.
+    ref.listen<int>(
+      notionSyncControllerProvider.select((s) => s.pickerRequest),
+      (prev, next) {
+        if (next != (prev ?? 0)) _openPicker();
+      },
+    );
+
+    final config = state.config;
+    final hasToken = (config.token ?? '').isNotEmpty;
+    final busy = state.connecting || state.loadingDatabases;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Đồng bộ Notion')),
@@ -84,52 +109,75 @@ class _NotionSyncScreenState extends ConsumerState<NotionSyncScreen> {
           _SectionCard(
             title: '1. Kết nối',
             children: [
-              TextField(
-                controller: _tokenController,
-                obscureText: _obscureToken,
-                decoration: InputDecoration(
-                  labelText: 'Token',
-                  hintText: 'secret_... hoặc ntn_...',
-                  border: const OutlineInputBorder(),
-                  isDense: true,
-                  suffixIcon: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Dán từ clipboard',
-                        icon: const Icon(Icons.paste),
-                        onPressed: _pasteToken,
-                      ),
-                      IconButton(
-                        tooltip: _obscureToken ? 'Hiện' : 'Ẩn',
-                        icon: Icon(_obscureToken ? Icons.visibility : Icons.visibility_off),
-                        onPressed: () => setState(() => _obscureToken = !_obscureToken),
-                      ),
-                    ],
+              if (!hasToken) ...[
+                Text(
+                  'Đăng nhập Notion để app lấy danh sách truyện của bạn. '
+                  'Nếu bạn dùng tài khoản Google, hãy chọn "Tiếp tục với Google" '
+                  'trên trang Notion, rồi tick chọn trang hoặc database chứa danh sách truyện.',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: busy ? null : controller.startConnect,
+                  icon: state.connecting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.link),
+                  label: Text(state.connecting ? 'Đang kết nối...' : 'Kết nối Notion'),
+                ),
+              ] else ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.check_circle, color: Colors.green),
+                  title: Text(
+                    config.workspaceName == null
+                        ? 'Đã kết nối Notion'
+                        : 'Đã kết nối: ${config.workspaceName}',
+                  ),
+                  subtitle: Text(
+                    (config.databaseId ?? '').isEmpty
+                        ? 'Chưa chọn database'
+                        : 'Database: ${config.databaseTitle ?? config.databaseId}',
                   ),
                 ),
-                onChanged: controller.updateToken,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _databaseIdController,
-                decoration: InputDecoration(
-                  labelText: 'Database ID',
-                  border: const OutlineInputBorder(),
-                  isDense: true,
-                  suffixIcon: IconButton(
-                    tooltip: 'Dán từ clipboard',
-                    icon: const Icon(Icons.paste),
-                    onPressed: _pasteDatabaseId,
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: busy ? null : () => controller.loadDatabases(),
+                      icon: state.loadingDatabases
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.table_chart_outlined),
+                      label: Text(
+                        (config.databaseId ?? '').isEmpty ? 'Chọn database' : 'Đổi database',
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : controller.startConnect,
+                      icon: const Icon(Icons.add_link),
+                      label: const Text('Cấp quyền thêm'),
+                    ),
+                    TextButton.icon(
+                      onPressed: busy ? null : _confirmDisconnect,
+                      icon: const Icon(Icons.link_off),
+                      label: const Text('Ngắt kết nối'),
+                    ),
+                  ],
                 ),
-                onChanged: controller.updateDatabaseId,
-              ),
+              ],
               Padding(
-                padding: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  'Token được lưu trên máy, kể cả khi gỡ cài đặt app vẫn giữ lại được '
-                  'nếu điện thoại có bật sao lưu Google.',
+                  'Token được lưu mã hoá trong bộ nhớ an toàn của máy. '
+                  'Nếu đổi máy hoặc cài lại app, bạn chỉ cần bấm "Kết nối Notion" lại.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),

@@ -210,10 +210,10 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     // status) or the clock's running state changes, push it down. The
     // clock's *seconds* are deliberately not watched here — the bubble
     // counts those itself, so we never spam the native side every second.
-    ref.listen<Story?>(currentStoryProvider, (_, __) => _pushBubble());
+    ref.listen<Story?>(currentStoryProvider, (_, _) => _pushBubble());
     ref.listen<bool>(
       readingTimerProvider.select((s) => s.running),
-      (_, __) => _pushBubble(force: true),
+      (_, _) => _pushBubble(force: true),
     );
 
     final index = ref.watch(shellTabIndexProvider);

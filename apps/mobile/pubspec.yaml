@@ -1,5 +1,5 @@
 name: bl_reading_manager
-description: Local-first BL reading manager.
+description: Local-first reading manager.
 publish_to: "none"
 version: 1.0.0+1
 
@@ -25,11 +25,13 @@ dependencies:
   receive_sharing_intent: ^1.8.1
   http: ^1.2.2
   shared_preferences: ^2.3.3
+  flutter_secure_storage: ^9.2.4
   package_info_plus: ^8.0.0
   cached_network_image: ^3.4.1
   flutter_local_notifications: ^18.0.1
   webview_flutter: ^4.10.0
   webview_flutter_android: ^4.14.1
+  flutter_image_compress: ^2.5.1
 
 dev_dependencies:
   flutter_test:

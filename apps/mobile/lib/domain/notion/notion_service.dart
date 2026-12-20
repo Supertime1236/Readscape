@@ -59,6 +59,49 @@ class NotionService {
     return rows;
   }
 
+  /// Liệt kê mọi database mà token này được cấp quyền truy cập (kể cả
+  /// database nằm bên trong một trang mà người dùng đã chia sẻ).
+  Future<List<NotionDatabaseInfo>> searchDatabases({required String token}) async {
+    final found = <NotionDatabaseInfo>[];
+    String? cursor;
+    do {
+      final response = await _client.post(
+        Uri.parse('$_base/search'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Notion-Version': _apiVersion,
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(<String, dynamic>{
+          'filter': {'property': 'object', 'value': 'database'},
+          'sort': {'direction': 'descending', 'timestamp': 'last_edited_time'},
+          'page_size': 100,
+          'start_cursor': ?cursor,
+        }),
+      );
+      if (response.statusCode != 200) {
+        throw NotionApiException(response.statusCode, _extractError(response.body));
+      }
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      for (final r in decoded['results'] as List? ?? const []) {
+        final db = r as Map<String, dynamic>;
+        final id = db['id'] as String?;
+        if (id == null) continue;
+        final props = db['properties'] as Map<String, dynamic>? ?? const {};
+        found.add(NotionDatabaseInfo(
+          id: id,
+          title: _richTextToString(db['title'] as List?) ?? 'Database không tên',
+          url: db['url'] as String?,
+          lastEdited: DateTime.tryParse(db['last_edited_time'] as String? ?? ''),
+          propertyNames: props.keys.toList(),
+        ));
+      }
+      final hasMore = decoded['has_more'] as bool? ?? false;
+      cursor = hasMore ? decoded['next_cursor'] as String? : null;
+    } while (cursor != null);
+    return found;
+  }
+
   String _extractError(String body) {
     try {
       final decoded = jsonDecode(body) as Map<String, dynamic>;

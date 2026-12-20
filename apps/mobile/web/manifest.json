@@ -1,6 +1,6 @@
 {
-    "name": "bl_reading_manager",
-    "short_name": "bl_reading_manager",
+    "name": "Readscape",
+    "short_name": "Readscape",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

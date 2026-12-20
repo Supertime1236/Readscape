@@ -1,4 +1,4 @@
-# bl_reading_manager
+# Readscape
 
 A new Flutter project.
 

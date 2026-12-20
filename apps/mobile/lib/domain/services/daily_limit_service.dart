@@ -30,7 +30,7 @@ class DailyLimitDecision {
   bool get atLimit => atChapterLimit || atTimeLimit;
 
   String get chapterSummary {
-    if (chapterUnlimited) return 'Hôm nay ${chaptersRead} chapters (không giới hạn)';
+    if (chapterUnlimited) return 'Hôm nay $chaptersRead chapters (không giới hạn)';
     return 'Hôm nay $chaptersRead/$chapterLimit chapters';
   }
 

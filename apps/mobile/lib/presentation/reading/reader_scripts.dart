@@ -7,6 +7,7 @@
 ///   {t:'links',  url, next, prev, heading}  next/previous chapter links & heading
 ///   {t:'scroll', url, y, max, vh}           throttled scroll position
 ///   {t:'ads',    url, n, story}             hidden ad count & static story image count
+///   {t:'images', url, urls}                 story image URLs (for offline download)
 /// and exposes `window.__blr.restore(ratio)` to scroll back to a saved place.
 const readerEarlyScript = r'''
 (function () {
@@ -406,6 +407,15 @@ const readerPageScript = readerEarlyScript +
       list.appendChild(img);
     }
   }
+
+  // ---- list story image URLs (for offline download) -----------------------
+  B.getImages = function () {
+    var imgs = Array.prototype.filter.call(document.images, function (i) {
+      return i.classList.contains('blr-story');
+    });
+    post({ t: 'images', url: location.href, urls: collectCleanUrls(imgs, null) });
+  };
+
   B.setClean = function (on) {
     window.__blrClean = !!on;
     if (on) {

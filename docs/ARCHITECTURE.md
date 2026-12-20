@@ -1,4 +1,4 @@
-# BL Reading Manager — Architecture
+# Readscape — Architecture
 
 Local-first personal BL reading tracker. Priority: **correctness > privacy > reliability > performance > UI effects**.
 
@@ -120,7 +120,7 @@ Conflict rule: newest **confirmed** `lastSeenAt` wins for *display of confirmed 
 
 Chrome Android cannot run our MV3 extension the way desktop Chrome does (extension install model is not the same; no `chrome.tabs` for our app).
 
-Supported path: **Share page → BL Reader**. Optional: user copies URL. Optional: after parse, **Continue in Chrome** opens the stored URL.
+Supported path: **Share page → Readscape**. Optional: user copies URL. Optional: after parse, **Continue in Chrome** opens the stored URL.
 
 ## 9. AI
 
