@@ -15,6 +15,7 @@ import '../../domain/ai/ai_service.dart';
 import '../../domain/ai/model_list_service.dart';
 import '../../domain/models/records.dart';
 import '../notion/notion_sync_screen.dart';
+import '../reading/offline_library_screen.dart';
 import '../../domain/services/update_service.dart';
 import '../widgets/update_dialog.dart';
 
