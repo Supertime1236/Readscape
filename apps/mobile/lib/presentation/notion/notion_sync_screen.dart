@@ -3,7 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/notion_sync_controller.dart';
 import '../../domain/models/enums.dart';
-import '../../domain/notion/notion_database_picker_screen.dart';
+import '../theme.dart';
+import 'notion_database_picker_screen.dart';
 
 // Known values taken directly from the user's own Notion database, so the
 // mapping editor below doesn't need to "discover" them via an extra API call.
@@ -105,6 +106,8 @@ class _NotionSyncScreenState extends ConsumerState<NotionSyncScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const _NotionHero(),
+          const SizedBox(height: 8),
           // --- Step 1: connection ---
           _SectionCard(
             title: '1. Kết nối',
@@ -412,6 +415,62 @@ class _StatusMappingRow extends StatelessWidget {
             onChanged: (s) {
               if (s != null) onChanged(s);
             },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Hình đầu trang: logo Readscape nối với Notion.
+class _NotionHero extends StatelessWidget {
+  const _NotionHero();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 84,
+            height: 84,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(26),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Brand.magenta, Brand.violet],
+              ),
+            ),
+            child: Image.asset('assets/images/logo.png'),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Container(
+              width: 44,
+              height: 4,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(2),
+                gradient: const LinearGradient(colors: [Brand.magenta, Brand.sun]),
+              ),
+            ),
+          ),
+          Container(
+            width: 84,
+            height: 84,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: const Color(0xFFF6F1FF),
+              borderRadius: BorderRadius.circular(26),
+            ),
+            child: const Text(
+              'N',
+              style: TextStyle(color: Brand.ink, fontSize: 40, fontWeight: FontWeight.w900),
+            ),
           ),
         ],
       ),

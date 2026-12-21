@@ -7,7 +7,7 @@ import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
 import '../reading/open_reading_tab.dart';
-import '../widgets/story_card.dart';
+import '../widgets/story_tile.dart';
 import 'add_story_sheet.dart';
 import 'cover_repair_dialog.dart';
 import 'story_detail_screen.dart';
@@ -209,7 +209,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 filled: true,
                 fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(99),
                   borderSide: BorderSide.none,
                 ),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -323,13 +323,19 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   )
                 : RefreshIndicator(
                     onRefresh: _syncNotion,
-                    child: ListView.builder(
+                    child: GridView.builder(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 88),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 150),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 16,
+                      crossAxisSpacing: 14,
+                      childAspectRatio: 0.6,
+                    ),
                     itemCount: filtered.length,
                     itemBuilder: (context, i) {
                       final story = filtered[i];
-                      return StoryCard(
+                      return StoryTile(
                         story: story,
                         onOpenTab: () => openReadingTab(context, story),
                         onTap: () {

@@ -1,7 +1,10 @@
+import 'dart:ui' show FontFeature;
 // lib/presentation/reading/reading_screen.dart
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../application/cover_providers.dart';
 import '../../application/notion_sync_controller.dart';
 import '../../application/reading_timer_controller.dart';
 import '../../core/di/providers.dart';
@@ -10,7 +13,8 @@ import '../../domain/models/story.dart';
 import '../../domain/services/daily_limit_service.dart';
 import '../library/story_detail_screen.dart';
 import '../widgets/ai_assistant_panel.dart';
-import '../widgets/story_avatar.dart';
+import '../theme.dart';
+import '../widgets/cover_art.dart';
 import 'open_reading_tab.dart';
 
 class ReadingScreen extends ConsumerStatefulWidget {
@@ -186,41 +190,11 @@ class _ReadingScreenState extends ConsumerState<ReadingScreen> {
           if (story == null)
             const Text('Chưa chọn truyện. Mở Thư viện để bắt đầu.')
           else ...[
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    StoryAvatar(story: story, size: 64),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            story.title,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Chapter ${chapter ?? 0} • ${story.status.label}',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Đồng hồ: $mm:$ss • ${decision.chapterSummary}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          Text(
-                            decision.timeSummary,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            _StoryHero(
+              story: story,
+              chapter: chapter,
+              clock: '$mm:$ss',
+              decision: decision,
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
@@ -361,6 +335,102 @@ class _ReadingScreenState extends ConsumerState<ReadingScreen> {
           if (decision.atLimit)
             const Text('Hàng đợi vẫn giữ. Không tự chuyển chapter mới cho đến ngày mai hoặc khi bạn nới hạn mức.'),
         ],
+      ),
+    );
+  }
+}
+
+/// Thẻ đầu trang: ảnh bìa lớn, đồng hồ đọc to và tóm tắt giới hạn hôm nay.
+class _StoryHero extends ConsumerWidget {
+  const _StoryHero({
+    required this.story,
+    required this.chapter,
+    required this.clock,
+    required this.decision,
+  });
+
+  final Story story;
+  final int? chapter;
+  final String clock;
+  final DailyLimitDecision decision;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cover = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: SizedBox(
+        height: 230,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (cover != null)
+              CachedNetworkImage(
+                imageUrl: cover,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+                errorWidget: (_, _, _) => CoverArt(seed: story.title),
+              )
+            else
+              CoverArt(seed: story.title),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Color(0xEE140A2B)],
+                  stops: [0.25, 1],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    story.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                        ),
+                  ),
+                  Text(
+                    'Chapter ${chapter ?? 0} • ${story.status.label}',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        clock,
+                        style: const TextStyle(
+                          color: Brand.sun,
+                          fontSize: 44,
+                          height: 1,
+                          fontWeight: FontWeight.w900,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const Spacer(),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(decision.chapterSummary, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                          Text(decision.timeSummary, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

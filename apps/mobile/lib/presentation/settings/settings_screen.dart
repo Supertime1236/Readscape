@@ -15,9 +15,10 @@ import '../../domain/ai/ai_service.dart';
 import '../../domain/ai/model_list_service.dart';
 import '../../domain/models/records.dart';
 import '../notion/notion_sync_screen.dart';
-import '../reading/offline_library_screen.dart';
 import '../../domain/services/update_service.dart';
 import '../widgets/update_dialog.dart';
+import '../theme.dart';
+import '../widgets/icon_chip.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -262,7 +263,7 @@ class SettingsScreen extends ConsumerWidget {
               ),
               const _NotionSyncNowTile(),
               ListTile(
-                leading: const Icon(Icons.sync),
+                leading: const IconChip(icon: Icons.sync, color: Brand.sun),
                 title: const Text('Đồng bộ với Notion'),
                 subtitle: const Text('Nhập danh sách, rồi đẩy chapter đang đọc trở lại Notion.'),
                 trailing: const Icon(Icons.chevron_right),
@@ -272,7 +273,7 @@ class SettingsScreen extends ConsumerWidget {
               ),
               const Divider(),
               ListTile(
-                leading: const Icon(Icons.backup_outlined),
+                leading: const IconChip(icon: Icons.backup_outlined, color: Brand.sky),
                 title: const Text('Sao lưu toàn bộ dữ liệu'),
                 subtitle: const Text(
                   'Truyện, nhân vật, lịch sử đọc, cảnh đã lưu và vị trí cuộn trong một file JSON. '
@@ -281,7 +282,7 @@ class SettingsScreen extends ConsumerWidget {
                 onTap: () => _backup(context, ref),
               ),
               ListTile(
-                leading: const Icon(Icons.restore),
+                leading: const IconChip(icon: Icons.restore, color: Color(0xFF7CF0C9)),
                 title: const Text('Khôi phục từ file sao lưu'),
                 subtitle: const Text(
                   'Gộp vào dữ liệu hiện có: mục trùng sẽ lấy bản trong file, mục khác giữ nguyên.',
@@ -289,7 +290,7 @@ class SettingsScreen extends ConsumerWidget {
                 onTap: () => _restore(context, ref),
               ),
               ListTile(
-                leading: const Icon(Icons.system_update_alt),
+                leading: const IconChip(icon: Icons.system_update_alt, color: Color(0xFFFF9EDB)),
                 title: const Text('Kiểm tra cập nhật'),
                 subtitle: FutureBuilder<PackageInfo>(
                   future: PackageInfo.fromPlatform(),
@@ -609,7 +610,7 @@ class _NotionSyncNowTileState extends ConsumerState<_NotionSyncNowTile> {
         ? 'Lấy thay đổi từ Notion về và đẩy thay đổi trong app lên Notion.'
         : 'Lần gần nhất ${TimeOfDay.fromDateTime(last.at).format(context)}: ${last.summary}';
     return ListTile(
-      leading: const Icon(Icons.sync_alt),
+      leading: const IconChip(icon: Icons.sync_alt, color: Color(0xFFC4B5FD)),
       title: const Text('Đồng bộ Notion ngay'),
       subtitle: Text(subtitle),
       trailing: _busy
