@@ -8,6 +8,7 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'application/notion_sync_controller.dart';
 import 'presentation/incoming/incoming_url.dart';
 import 'presentation/library/add_story_sheet.dart';
+import 'presentation/splash_gate.dart';
 import 'presentation/notion/notion_sync_screen.dart';
 import 'presentation/shell.dart';
 import 'presentation/theme.dart';
@@ -103,7 +104,7 @@ class _BlReaderAppState extends ConsumerState<BlReaderApp> {
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(brightness: Brightness.light),
       darkTheme: buildAppTheme(brightness: Brightness.dark),
-      home: const AppShell(),
+      home: const SplashGate(child: AppShell()),
     );
   }
 }

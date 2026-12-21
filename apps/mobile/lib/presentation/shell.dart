@@ -15,6 +15,7 @@ import 'home/home_screen.dart';
 import 'library/library_screen.dart';
 import 'reading/reading_screen.dart';
 import 'settings/settings_screen.dart';
+import 'widgets/glow_nav_bar.dart';
 import 'widgets/update_dialog.dart';
 import 'statistics/statistics_screen.dart';
 
@@ -227,58 +228,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
               child: Icon(_overlayVisible ? Icons.cancel_outlined : Icons.bubble_chart_outlined),
             )
           : null,
-      // Floating pill-shaped bar with a bubble around the selected tab.
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(32),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.18),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(32),
-            child: NavigationBar(
-        elevation: 0,
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-        labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
-        selectedIndex: index,
-        onDestinationSelected: (i) => ref.read(shellTabIndexProvider.notifier).state = i,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Trang chủ',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            selectedIcon: Icon(Icons.menu_book),
-            label: 'Thư viện',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.auto_stories_outlined),
-            selectedIcon: Icon(Icons.auto_stories),
-            label: 'Đang đọc',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights),
-            label: 'Thống kê',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Cài đặt',
-          ),
-        ],
-            ),
-          ),
-        ),
+      bottomNavigationBar: GlowNavBar(
+        index: index,
+        onSelect: (i) => ref.read(shellTabIndexProvider.notifier).state = i,
       ),
     );
   }
