@@ -23,7 +23,10 @@ const readerEarlyScript = r'''
       + 'iframe[src*="taboola"],iframe[src*="outbrain"],'
       + '.ad-slot,.adslot,.ad-container,.ad-wrapper,.google-ad,.sticky-ad,.popup-ad,.ad_banner,#banner-ad,'
       + 'a[href*="doubleclick.net"],a[href*="exoclick"],a[href*="adsterra"],a[href*="popads"],a[href*="propellerads"],'
-      + 'iframe[src*="/ads/"],iframe[src*="adserver"]';
+      + 'iframe[src*="/ads/"],iframe[src*="adserver"],'
+      + 'amp-ad,ins[class*="adsbygoogle"],[id^="google_ads_iframe"],'
+      + '#tads,#tadsb,#bottomads,#tvcap,[data-text-ad],.commercial-unit-desktop-top,.commercial-unit-mobile-top,.cu-container,.uEierd,'
+      + 'div[aria-label="Ads"],div[aria-label="Quảng cáo"]';
     if (!window.__blrNoAds) {
       css += ',img[src$=".gif" i]:not([data-src]):not([data-original]):not([data-lazy-src]):not([data-lazy]):not([data-url]):not([data-echo])'
         + ',img[src*=".gif?" i]:not([data-src]):not([data-original]):not([data-lazy-src]):not([data-lazy]):not([data-url]):not([data-echo])'
@@ -58,12 +61,26 @@ const readerEarlyScript = r'''
       Array.prototype.forEach.call(document.querySelectorAll('a[href]'), function (a) {
         if (isAd(a.getAttribute('href'))) a.style.setProperty('display', 'none', 'important');
       });
+      // Iframe đúng cỡ banner quảng cáo chuẩn và khác tên miền với trang.
+      var SIZES = [[300,250],[336,280],[728,90],[320,50],[320,100],[468,60],[160,600],[300,600],[970,90],[970,250],[300,50],[250,250]];
+      Array.prototype.forEach.call(document.querySelectorAll('iframe'), function (f) {
+        var b = f.getBoundingClientRect(), w = Math.round(b.width), h = Math.round(b.height);
+        var hit = SIZES.some(function (z) { return Math.abs(z[0] - w) <= 2 && Math.abs(z[1] - h) <= 2; });
+        if (!hit) return;
+        var src = f.getAttribute('src') || '';
+        var other = true;
+        try { other = !!src && new URL(src, location.href).host !== location.host; } catch (e) {}
+        if (!src || other) f.remove();
+      });
       var vw = window.innerWidth, vh = window.innerHeight;
       var kids = document.body ? Array.prototype.slice.call(document.body.children) : [];
       kids.forEach(function (e) {
         var cs = getComputedStyle(e);
-        if (cs.position !== 'fixed' || (parseInt(cs.zIndex, 10) || 0) < 999) return;
+        if (cs.position !== 'fixed') return;
         var r = e.getBoundingClientRect();
+        // Banner quảng cáo dính ở đầu/cuối màn hình.
+        if (r.height <= 130 && r.width >= vw * 0.6 && e.querySelector('iframe[src],ins,[id^="google_ads"]')) { e.remove(); return; }
+        if ((parseInt(cs.zIndex, 10) || 0) < 999) return;
         if (r.width * r.height < vw * vh * 0.4) return;
         var inner = e.querySelectorAll('iframe[src],a[href]');
         var hasAd = Array.prototype.some.call(inner, function (x) { return isAd(x.getAttribute('src') || x.getAttribute('href')); });
@@ -427,6 +444,13 @@ const readerPageScript = readerEarlyScript +
       (document.body || document.documentElement).appendChild(wrap);
     }
     var urls = collectCleanUrls(story, root);
+    // Không có ảnh truyện (trang tìm kiếm, trang giới thiệu, truyện chữ...) thì tắt chế độ chỉ xem ảnh để thấy trang thật.
+    if (urls.length === 0) {
+      document.documentElement.classList.remove('blr-clean-on');
+      cleanUrls = [];
+      return;
+    }
+    document.documentElement.classList.add('blr-clean-on');
     var host = location.hostname.replace(/^www\./i, '');
     var barSrc = wrap.querySelector('.blr-clean-src');
     var barTitle = wrap.querySelector('.blr-clean-title');

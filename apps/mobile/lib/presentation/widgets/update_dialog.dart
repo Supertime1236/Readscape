@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../domain/services/update_service.dart';
+import 'apk_installer.dart';
 
 /// "A new version is out" dialog. [canSkip] adds "Bỏ qua bản này" (used for the
 /// automatic check at startup, so the same version is not offered again).
@@ -29,9 +30,13 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info, {bool canSk
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Để sau')),
         FilledButton(
           onPressed: () {
-            // The browser downloads the APK; tap it to install over the current app.
-            launchUrl(Uri.parse(info.downloadUrl), mode: LaunchMode.externalApplication);
             Navigator.pop(ctx);
+            if (info.apkUrl != null) {
+              // Tải ngay trong app rồi mở trình cài đặt, bạn chỉ cần bấm Cài đặt.
+              downloadAndInstallApk(context, info);
+            } else {
+              launchUrl(Uri.parse(info.pageUrl), mode: LaunchMode.externalApplication);
+            }
           },
           child: Text(info.apkUrl == null ? 'Mở trang tải' : 'Tải về'),
         ),

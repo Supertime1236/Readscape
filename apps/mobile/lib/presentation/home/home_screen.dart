@@ -72,6 +72,9 @@ class HomeScreen extends ConsumerWidget {
                     ref.read(activeStoryIdProvider.notifier).state = continueStory.id;
                     openReadingTab(context, continueStory);
                   },
+                  onOpen: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => StoryDetailScreen(storyId: continueStory.id)),
+                  ),
                 ),
               const SizedBox(height: 12),
               Wrap(
@@ -167,18 +170,28 @@ class _InfoChip extends StatelessWidget {
 
 /// Thẻ lớn "Tiếp tục đọc": ảnh bìa thật nếu có, không thì ảnh bìa tự vẽ có mặt trời trôi nhẹ.
 class _HeroCard extends ConsumerWidget {
-  const _HeroCard({required this.story, required this.chapter, required this.onRead});
+  const _HeroCard({
+    required this.story,
+    required this.chapter,
+    required this.onRead,
+    required this.onOpen,
+  });
 
   final Story story;
   final int? chapter;
   final VoidCallback onRead;
+
+  /// Bấm vào ảnh bìa để mở hồ sơ truyện.
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cover = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
     final total = story.totalChapters;
     final progress = (chapter != null && total != null && total > 0) ? (chapter! / total).clamp(0.0, 1.0) : null;
-    return ClipRRect(
+    return GestureDetector(
+      onTap: onOpen,
+      child: ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: SizedBox(
         height: 260,
@@ -250,7 +263,7 @@ class _HeroCard extends ConsumerWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
