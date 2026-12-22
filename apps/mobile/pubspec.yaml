@@ -32,6 +32,7 @@ dependencies:
   webview_flutter: ^4.10.0
   webview_flutter_android: ^4.14.1
   flutter_image_compress: ^2.5.1
+  open_filex: ^4.7.0
 
 dev_dependencies:
   flutter_test:
