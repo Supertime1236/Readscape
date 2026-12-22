@@ -16,6 +16,7 @@ import '../widgets/ai_assistant_panel.dart';
 import '../widgets/character_avatar.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/story_avatar.dart';
+import '../widgets/story_link_menu.dart';
 import '../reading/in_app_browser_screen.dart';
 import '../reading/offline_library_screen.dart';
 import 'character_profile_screen.dart';
@@ -110,6 +111,7 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
       appBar: AppBar(
         title: Text(story.title),
         actions: [
+          StoryLinkMenu(story: story),
           IconButton(
             icon: Icon(story.favorite ? Icons.favorite : Icons.favorite_border),
             onPressed: () => ref.read(libraryControllerProvider.notifier).save(

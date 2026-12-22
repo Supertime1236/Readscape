@@ -20,7 +20,7 @@ final newSeriesProvider = FutureProvider<List<NewSeries>>((ref) async {
       Page(perPage: 12) {
         media(type: MANGA, countryOfOrigin: "KR", tag: "Boys' Love", status: RELEASING, sort: START_DATE_DESC) {
           title { romaji english }
-          coverImage { large }
+          coverImage { extraLarge large }
           genres
           siteUrl
         }
@@ -41,7 +41,7 @@ final newSeriesProvider = FutureProvider<List<NewSeries>>((ref) async {
     for (final m in list) {
       final map = m as Map<String, dynamic>;
       final title = (map['title']?['english'] as String?) ?? (map['title']?['romaji'] as String?);
-      final image = map['coverImage']?['large'] as String?;
+      final image = (map['coverImage']?['extraLarge'] ?? map['coverImage']?['large']) as String?;
       if (title == null || image == null) continue;
       out.add(NewSeries(
         title: title,

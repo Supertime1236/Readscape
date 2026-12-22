@@ -14,6 +14,21 @@ class NotionPushService {
 
   final NotionService _api;
 
+  /// Xoá link đọc ở cột URL trên Notion (nếu có), để lần đồng bộ sau không kéo ngược về app.
+  Future<void> clearUrl({required NotionConfig config, required Story story}) async {
+    final pageId = story.notionPageId;
+    if (!config.isConfigured || pageId == null || pageId.isEmpty) return;
+    final urlProp = config.fieldMapping.urlProp;
+    if (config.propertyTypes[urlProp] != 'url') return;
+    try {
+      await _api.updatePageProperties(
+        token: config.token!,
+        pageId: pageId,
+        properties: {urlProp: {'url': null}},
+      );
+    } catch (_) {}
+  }
+
   Future<NotionPushResult> pushStory({
     required NotionConfig config,
     required Story story,

@@ -189,6 +189,7 @@ class _HeroCard extends ConsumerWidget {
               CachedNetworkImage(
                 imageUrl: cover,
                 fit: BoxFit.cover,
+                filterQuality: FilterQuality.high,
                 alignment: Alignment.topCenter,
                 errorWidget: (_, _, _) => CoverArt(seed: story.title, animated: true),
               )

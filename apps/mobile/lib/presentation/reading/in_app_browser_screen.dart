@@ -75,6 +75,7 @@ class InAppBrowserScreen extends ConsumerStatefulWidget {
     super.key,
     required this.initialStory,
     this.startUrl,
+    this.onExitUrl,
     this.startRatio,
   });
 
@@ -84,6 +85,7 @@ class InAppBrowserScreen extends ConsumerStatefulWidget {
   /// scrolled to [startRatio] (0..1) once it has loaded.
   final String? startUrl;
   final double? startRatio;
+  final Future<void> Function(String url)? onExitUrl;
 
   @override
   ConsumerState<InAppBrowserScreen> createState() => _InAppBrowserScreenState();
@@ -1048,12 +1050,21 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     }
   }
 
-  Future<void> _handleExit() async {
-    if (_exiting) return;
-    _exiting = true;
-    await _syncChapterOnExit();
-    if (mounted) Navigator.of(context).pop();
-  }
+    Future<void> _handleExit() async {
+      if (_exiting) return;
+      _exiting = true;
+      await _syncChapterOnExit();
+      final onExitUrl = widget.onExitUrl;
+      if (onExitUrl != null) {
+        var url = _currentUrl;
+        try {
+          final live = await _controller.currentUrl().timeout(const Duration(milliseconds: 400));
+          if (live != null && live.isNotEmpty) url = live;
+        } catch (_) {}
+        if (url != null && url.isNotEmpty && url != 'about:blank') await onExitUrl(url);
+      }
+      if (mounted) Navigator.of(context).pop();
+    }
 
   Widget _navBubbles() {
     final prev = _prevUrl;

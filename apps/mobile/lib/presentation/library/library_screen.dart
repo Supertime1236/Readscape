@@ -84,7 +84,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         .where((s) => s.status == StoryStatus.reading && s.sourceUrl != null)
         .toList();
     final missingUrl =
-        stories.where((s) => s.status == StoryStatus.reading && s.sourceUrl == null).length;
+        stories.where((s) => s.status == StoryStatus.reading && (s.sourceUrl ?? '').trim().isEmpty).length;
 
     if (targets.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -121,6 +121,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       );
     }
   }
+
+  bool _showFilters = false;
+
+  int get _activeFilterCount =>
+      (_notionFilter != null ? 1 : 0) +
+      (_onlyFavorite ? 1 : 0) +
+      _tagFilter.length +
+      (_sort != _LibrarySort.defaultOrder ? 1 : 0);
 
   @override
   Widget build(BuildContext context) {
@@ -200,7 +208,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+            child: Row(
+        children: [
+          Expanded(
             child: TextField(
               onChanged: (value) => setState(() => _query = value),
               decoration: InputDecoration(
@@ -212,16 +223,29 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   borderRadius: BorderRadius.circular(99),
                   borderSide: BorderSide.none,
                 ),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               ),
             ),
           ),
+          IconButton(
+            tooltip: 'Bộ lọc',
+            onPressed: () => setState(() => _showFilters = !_showFilters),
+            icon: Badge(
+              isLabelVisible: _activeFilterCount > 0,
+              label: Text('$_activeFilterCount'),
+              child: Icon(_showFilters ? Icons.expand_less : Icons.tune),
+            ),
+          ),
+        ],
+      ),
+    ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
             child: Row(
               children: [
                 FilterChip(
+                  visualDensity: VisualDensity.compact,
                   label: const Text('Tất cả'),
                   selected: _statusFilter == null,
                   onSelected: (_) => setState(() => _statusFilter = null),
@@ -231,6 +255,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   (status) => Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: FilterChip(
+                      visualDensity: VisualDensity.compact,
                       label: Text(status.label),
                       selected: _statusFilter == status,
                       onSelected: (_) => setState(() => _statusFilter = status),
@@ -240,7 +265,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ],
             ),
           ),
-          if (notionLabels.isNotEmpty)
+          if (_showFilters && notionLabels.isNotEmpty)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -265,6 +290,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ],
             ),
           ),
+          if (_showFilters)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

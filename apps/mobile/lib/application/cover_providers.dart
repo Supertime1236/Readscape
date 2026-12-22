@@ -18,9 +18,15 @@ extension StoryCoverKey on Story {
 final storyCoverProvider = FutureProvider.family<String?, CoverKey>((ref, key) async {
   final cache = ref.read(coverCacheStoreProvider);
   final cached = await cache.get(key.id);
-  if (cached != null) return cached.isEmpty ? null : cached;
+  if (cached != null) return cached.isEmpty ? null : sharpenCoverUrl(cached);
 
   final url = await ref.read(coverImageServiceProvider).findCoverUrl(key.title);
   await cache.set(key.id, url ?? '');
-  return url;
+  return url == null ? null : sharpenCoverUrl(url);
 });
+
+/// AniList trả ảnh bìa khổ "large" (~230px) rất dễ vỡ trên màn hình nhiều điểm ảnh.
+/// Cùng ảnh ở khổ lớn hơn nằm cạnh trong CDN nên đổi đường dẫn là có ảnh nét hơn,
+/// kể cả với link đã lưu từ trước.
+String sharpenCoverUrl(String url) =>
+    url.contains('anilist.co') ? url.replaceFirst('/cover/medium/', '/cover/large/') : url;

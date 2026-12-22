@@ -38,6 +38,7 @@ class StoryTile extends ConsumerWidget {
                     CachedNetworkImage(
                       imageUrl: cover,
                       fit: BoxFit.cover,
+                      filterQuality: FilterQuality.high,
                       alignment: Alignment.topCenter,
                       placeholder: (_, _) => CoverArt(seed: story.title),
                       errorWidget: (_, _, _) => CoverArt(seed: story.title),

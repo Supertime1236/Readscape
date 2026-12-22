@@ -5,6 +5,7 @@ import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
 import '../incoming/incoming_url.dart';
+import '../reading/online_search_screen.dart';
 
 class AddStorySheet extends ConsumerStatefulWidget {
   const AddStorySheet({super.key, this.prefillUrl, this.prefillTitle});
@@ -127,6 +128,27 @@ class _AddStorySheetState extends ConsumerState<AddStorySheet> {
     if (mounted) Navigator.pop(context);
   }
 
+  /// Lưu truyện (chưa cần link) rồi mở màn tìm bản đọc online cho đúng bộ này.
+  Future<void> _saveAndSearch() async {
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _hint = 'Nhập tên truyện trước khi tìm trên web.');
+      return;
+    }
+    final story = _matchedStory ??
+        await ref.read(libraryControllerProvider.notifier).createManual(
+              title: title,
+              author: _author.text,
+              currentChapter: int.tryParse(_chapter.text),
+              totalChapters: int.tryParse(_total.text),
+              status: _status,
+            );
+    if (!mounted) return;
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    Navigator.pop(context);
+    await rootNav.push(MaterialPageRoute<void>(builder: (_) => OnlineSearchScreen(story: story)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
@@ -191,6 +213,12 @@ class _AddStorySheetState extends ConsumerState<AddStorySheet> {
             ),
             const SizedBox(height: 16),
             FilledButton(onPressed: _save, child: const Text('Lưu')),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _saveAndSearch,
+              icon: const Icon(Icons.travel_explore),
+              label: const Text('Lưu và tìm bản đọc trên web'),
+          ),
           ],
         ),
       ),
