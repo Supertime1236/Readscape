@@ -7,7 +7,6 @@
 ///   {t:'links',  url, next, prev, heading}  next/previous chapter links & heading
 ///   {t:'scroll', url, y, max, vh}           throttled scroll position
 ///   {t:'ads',    url, n, story}             hidden ad count & static story image count
-///   {t:'images', url, urls}                 story image URLs (for offline download)
 /// and exposes `window.__blr.restore(ratio)` to scroll back to a saved place.
 const readerEarlyScript = r'''
 (function () {
@@ -21,7 +20,10 @@ const readerEarlyScript = r'''
       + 'iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="adservice"],'
       + 'iframe[src*="adsterra"],iframe[src*="exoclick"],iframe[src*="popads"],iframe[src*="propeller"],'
       + 'iframe[src*="juicyads"],iframe[src*="trafficjunky"],iframe[src*="clickadu"],'
-      + 'iframe[src*="taboola"],iframe[src*="outbrain"]';
+      + 'iframe[src*="taboola"],iframe[src*="outbrain"],'
+      + '.ad-slot,.adslot,.ad-container,.ad-wrapper,.google-ad,.sticky-ad,.popup-ad,.ad_banner,#banner-ad,'
+      + 'a[href*="doubleclick.net"],a[href*="exoclick"],a[href*="adsterra"],a[href*="popads"],a[href*="propellerads"],'
+      + 'iframe[src*="/ads/"],iframe[src*="adserver"]';
     if (!window.__blrNoAds) {
       css += ',img[src$=".gif" i]:not([data-src]):not([data-original]):not([data-lazy-src]):not([data-lazy]):not([data-url]):not([data-echo])'
         + ',img[src*=".gif?" i]:not([data-src]):not([data-original]):not([data-lazy-src]):not([data-lazy]):not([data-url]):not([data-echo])'
@@ -32,6 +34,52 @@ const readerEarlyScript = r'''
     s.textContent = css;
     (document.head || document.documentElement).appendChild(s);
   } catch (e) {}
+})();
+(function () {
+  if (window.__blrA) return;
+  window.__blrA = true;
+  // Giữ đồng bộ với danh sách trong ad_hosts.dart.
+  var AD = ['doubleclick.net','googlesyndication.com','googleadservices.com','adservice.google.com','popads.net','popcash.net','exoclick.com','exosrv.com','adsterra.com','highperformanceformat.com','profitablecpmrate.com','propellerads.com','onclickads.net','juicyads.com','trafficjunky.com','clickadu.com','hilltopads.net','adcash.com','a-ads.com','mgid.com','taboola.com','outbrain.com','revcontent.com','bidvertiser.com','adnxs.com','adsco.re','tsyndicate.com','richpops.com','admaven.com','monetag.com','popunder.net','clickaine.com'];
+  function isAd(u) {
+    try {
+      var h = new URL(u, location.href).hostname.toLowerCase();
+      for (var i = 0; i < AD.length; i++) { if (h === AD[i] || h.endsWith('.' + AD[i])) return true; }
+    } catch (e) {}
+    return false;
+  }
+  if (window.__blrNoAds) return;
+  var OVER = /(^|[-_ ])(ad|ads|popup|popunder|interstitial|overlay)([-_ ]|$)/i;
+  function purge() {
+    try {
+      Array.prototype.forEach.call(document.querySelectorAll('iframe[src],img[src],script[src],embed[src]'), function (e) {
+        var u = e.getAttribute('src');
+        if (u && isAd(u)) e.remove();
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('a[href]'), function (a) {
+        if (isAd(a.getAttribute('href'))) a.style.setProperty('display', 'none', 'important');
+      });
+      var vw = window.innerWidth, vh = window.innerHeight;
+      var kids = document.body ? Array.prototype.slice.call(document.body.children) : [];
+      kids.forEach(function (e) {
+        var cs = getComputedStyle(e);
+        if (cs.position !== 'fixed' || (parseInt(cs.zIndex, 10) || 0) < 999) return;
+        var r = e.getBoundingClientRect();
+        if (r.width * r.height < vw * vh * 0.4) return;
+        var inner = e.querySelectorAll('iframe[src],a[href]');
+        var hasAd = Array.prototype.some.call(inner, function (x) { return isAd(x.getAttribute('src') || x.getAttribute('href')); });
+        if (hasAd || OVER.test((e.id || '') + ' ' + (typeof e.className === 'string' ? e.className : ''))) e.remove();
+      });
+    } catch (e) {}
+  }
+  document.addEventListener('click', function (ev) {
+    var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (a && isAd(a.getAttribute('href'))) { ev.preventDefault(); ev.stopPropagation(); }
+  }, true);
+  var t = null;
+  function later() { if (t) return; t = setTimeout(function () { t = null; purge(); }, 400); }
+  purge();
+  new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener('load', purge);
 })();
 ''';
 
@@ -407,15 +455,6 @@ const readerPageScript = readerEarlyScript +
       list.appendChild(img);
     }
   }
-
-  // ---- list story image URLs (for offline download) -----------------------
-  B.getImages = function () {
-    var imgs = Array.prototype.filter.call(document.images, function (i) {
-      return i.classList.contains('blr-story');
-    });
-    post({ t: 'images', url: location.href, urls: collectCleanUrls(imgs, null) });
-  };
-
   B.setClean = function (on) {
     window.__blrClean = !!on;
     if (on) {

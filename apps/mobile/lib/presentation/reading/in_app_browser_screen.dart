@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'ad_hosts.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -77,6 +78,8 @@ class InAppBrowserScreen extends ConsumerStatefulWidget {
     this.startUrl,
     this.onExitUrl,
     this.startRatio,
+    this.searchMode = false,
+    
   });
 
   final Story initialStory;
@@ -85,6 +88,7 @@ class InAppBrowserScreen extends ConsumerStatefulWidget {
   /// scrolled to [startRatio] (0..1) once it has loaded.
   final String? startUrl;
   final double? startRatio;
+  final bool searchMode;
   final Future<void> Function(String url)? onExitUrl;
 
   @override
@@ -114,6 +118,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   // Blocked main-frame requests, by host (latest URL wins). Shown from the
   // shield icon in the app bar.
   final _blocked = <String, Uri>{};
+  
 
   // Per-page state; reset on every new URL.
   String? _nextUrl;
@@ -130,6 +135,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   double _scrollRatio = 0; // 0..1, last reported position on this page
   bool _usedStartRatio = false;
   bool _exiting = false;
+  bool _searchLocked = false;
 
   // Offline download: quality picked in the sheet, used when the page
   // answers with its list of story image URLs.
@@ -747,6 +753,14 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (uri.scheme == 'about') return NavigationDecision.navigate;
     // intent://, market://, javascript: ... open other apps or run code.
     if (uri.scheme != 'http' && uri.scheme != 'https') return NavigationDecision.prevent;
+    if (isAdHost(uri.host)) return NavigationDecision.prevent;
+    if (widget.searchMode && !_searchLocked && !_allowedSites.contains(_siteOf(uri.host))) {
+      _searchLocked = true;
+      _allowedSites
+        ..clear()
+        ..add(_siteOf(uri.host));
+      return NavigationDecision.navigate;
+    }
     if (_allowedSites.isEmpty || _allowedSites.contains(_siteOf(uri.host))) {
       return NavigationDecision.navigate;
     }

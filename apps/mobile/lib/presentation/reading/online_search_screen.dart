@@ -39,6 +39,7 @@ class _OnlineSearchScreenState extends ConsumerState<OnlineSearchScreen> {
         builder: (_) => InAppBrowserScreen(
           initialStory: widget.story,
           startUrl: s.url,
+          searchMode: true,
           onExitUrl: _saveExitUrl,
         ),
       ),
