@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
@@ -16,6 +17,7 @@ import '../../domain/smart_offline/smart_offline_engine.dart';
 import '../../domain/smart_offline/storage_budget.dart';
 import 'smart_offline_adapters.dart';
 import 'smart_offline_settings.dart';
+
 
 final smartGateProvider = Provider<ConnectivityGate>((ref) {
   return ConnectivityGate(wifiOnly: () => ref.read(smartOfflineSettingsProvider).wifiOnly);
@@ -240,5 +242,31 @@ final smartSchedulerProvider = Provider<SmartOfflineScheduler>((ref) {
 
 /// Chuyển kết quả JavaScript (chuỗi JSON, có thể bị bọc thêm một lớp) thành danh sách link ảnh.
 List<String> parseJsUrlList(Object? raw) {
-  return smartParseJsUrlList(raw);
+  if (raw == null) return const [];
+
+  Object? value = raw;
+  if (value is String) {
+    value = value.trim();
+    if (value.isEmpty) return const [];
+    try {
+      value = jsonDecode(value);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // Một số WebView trả JSON đã encode thêm một lớp.
+  for (var i = 0; i < 2 && value is String; i++) {
+    try {
+      value = jsonDecode(value.trim());
+    } catch (_) {
+      break;
+    }
+  }
+
+  if (value is! List) return const [];
+  return [
+    for (final item in value)
+      if (item is String && item.trim().isNotEmpty) item.trim(),
+  ];
 }

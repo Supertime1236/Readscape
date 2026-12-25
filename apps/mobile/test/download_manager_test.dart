@@ -4,10 +4,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../../lib/domain/smart_offline/download_manager.dart';
-import '../../lib/domain/smart_offline/image_policy.dart';
-import '../../lib/domain/smart_offline/smart_models.dart';
-import '../../lib/domain/smart_offline/storage_budget.dart';
+import '../lib/domain/smart_offline/download_manager.dart';
+import '../lib/domain/smart_offline/image_policy.dart';
+import '../lib/domain/smart_offline/smart_models.dart';
+import '../lib/domain/smart_offline/storage_budget.dart';
 
 int _passed = 0;
 final _failures = <String>[];

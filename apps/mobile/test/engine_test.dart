@@ -2,11 +2,11 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../../lib/domain/smart_offline/download_manager.dart';
-import '../../lib/domain/smart_offline/priority_score.dart';
-import '../../lib/domain/smart_offline/smart_models.dart';
-import '../../lib/domain/smart_offline/smart_offline_engine.dart';
-import '../../lib/domain/smart_offline/storage_budget.dart';
+import 'package:bl_reading_manager/domain/smart_offline/download_manager.dart';
+import 'package:bl_reading_manager/domain/smart_offline/priority_score.dart';
+import 'package:bl_reading_manager/domain/smart_offline/smart_models.dart';
+import 'package:bl_reading_manager/domain/smart_offline/smart_offline_engine.dart';
+import 'package:bl_reading_manager/domain/smart_offline/storage_budget.dart';
 
 int _passed = 0;
 final _failures = <String>[];

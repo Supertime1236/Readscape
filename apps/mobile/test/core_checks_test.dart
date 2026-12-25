@@ -2,14 +2,14 @@
 // Chạy: dart run test/smart_offline/core_checks_test.dart  (hoặc flutter test).
 import 'dart:typed_data';
 
-import '../../lib/domain/smart_offline/chapter_allocation.dart';
-import '../../lib/domain/smart_offline/chapter_url.dart';
-import '../../lib/domain/smart_offline/html_images.dart';
-import '../../lib/domain/smart_offline/image_policy.dart';
-import '../../lib/domain/smart_offline/network_policy.dart';
-import '../../lib/domain/smart_offline/priority_score.dart';
-import '../../lib/domain/smart_offline/reading_activity.dart';
-import '../../lib/domain/smart_offline/storage_budget.dart';
+import 'package:bl_reading_manager/domain/smart_offline/chapter_allocation.dart';
+import 'package:bl_reading_manager/domain/smart_offline/chapter_url.dart';
+import 'package:bl_reading_manager/domain/smart_offline/html_images.dart';
+import 'package:bl_reading_manager/domain/smart_offline/image_policy.dart';
+import 'package:bl_reading_manager/domain/smart_offline/network_policy.dart';
+import 'package:bl_reading_manager/domain/smart_offline/priority_score.dart';
+import 'package:bl_reading_manager/domain/smart_offline/reading_activity.dart';
+import 'package:bl_reading_manager/domain/smart_offline/storage_budget.dart';
 
 int _passed = 0;
 final _failures = <String>[];

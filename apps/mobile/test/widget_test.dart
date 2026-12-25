@@ -5,7 +5,9 @@ import 'package:drift/native.dart';
 
 import 'package:bl_reading_manager/app.dart';
 import 'package:bl_reading_manager/core/di/providers.dart';
+import 'package:bl_reading_manager/application/smart_offline/smart_offline_providers.dart';
 import 'package:bl_reading_manager/data/local/app_database.dart';
+import 'package:bl_reading_manager/presentation/widgets/glow_nav_bar.dart';
 
 void main() {
   testWidgets('App shell loads without crashing', (WidgetTester tester) async {
@@ -14,13 +16,25 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [databaseProvider.overrideWithValue(db)],
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          // Test không được tạo Timer hay gọi plugin mạng của Smart Offline.
+          smartSchedulerProvider.overrideWith((ref) => _NoScheduler(ref)),
+        ],
         child: const BlReaderApp(),
       ),
     );
     await tester.pump();
 
-    // Bottom navigation with 5 destinations should be present.
-    expect(find.byType(NavigationBar), findsOneWidget);
+    // Thanh điều hướng nổi (GlowNavBar) với 5 mục phải hiện ra.
+    expect(find.byType(GlowNavBar), findsOneWidget);
   });
+}
+
+/// Bộ lập lịch rỗng dùng riêng cho test.
+class _NoScheduler extends SmartOfflineScheduler {
+  _NoScheduler(super.ref);
+
+  @override
+  void start() {}
 }
