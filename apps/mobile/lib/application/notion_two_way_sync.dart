@@ -98,7 +98,7 @@ String _pageKey(String id) => id.replaceAll('-', '').toLowerCase();
 
 /// Keeps the app and the Notion database in step, in both directions.
 ///
-/// Synced fields: the chapter you're on, and the reading Status. For every
+/// Synced fields: the chapter you're on, the reading Status and the link. For every
 /// story linked to a Notion page it compares both sides against the snapshot
 /// taken at the last sync, so a change made in Notion while the app was closed
 /// is pulled, a change made in the app is pushed, and only a genuine
@@ -182,6 +182,27 @@ class NotionTwoWaySync {
     }
 
     final mapping = config.fieldMapping;
+
+    // Chưa có cột link thì đọc lại cấu trúc database, vẫn chưa có thì tạo.
+    if (!types.containsKey(mapping.urlProp)) {
+      try {
+        types = await service.retrievePropertyTypes(token: token, databaseId: databaseId);
+        if (!types.containsKey(mapping.urlProp)) {
+          await service.createUrlProperty(
+            token: token,
+            databaseId: databaseId,
+            name: mapping.urlProp,
+          );
+          types = {...types, mapping.urlProp: 'url'};
+        }
+        config = config.copyWith(propertyTypes: types);
+      } catch (_) {
+        // Không đủ quyền sửa database: vẫn đồng bộ các trường còn lại.
+      }
+    }
+    final urlType = types[mapping.urlProp];
+    final canPushUrl = urlType == 'url' || urlType == 'rich_text';
+
     final stories = await repo.getAll();
     final bases = await baseStore.load();
 
@@ -260,7 +281,11 @@ class NotionTwoWaySync {
           sourceWebsite: Uri.tryParse(row.text(mapping.urlProp) ?? '')?.host,
         );
         await repo.upsert(fresh);
-        bases[fresh.id] = NotionSyncBase(chapter: notionChapter, status: notionStatus);
+        bases[fresh.id] = NotionSyncBase(
+          chapter: notionChapter,
+          status: notionStatus,
+          url: row.text(mapping.urlProp),
+        );
         created++;
         continue;
       }
@@ -310,13 +335,20 @@ class NotionTwoWaySync {
         );
         fieldsPulled = true;
       }
-      // Link đọc truyện: chỉ lấp chỗ trống, không bao giờ ghi đè link đang có.
-      final appUrl = (story.sourceUrl ?? '').trim();
-      final notionUrl = row.text(mapping.urlProp);
-      if (appUrl.isEmpty && notionUrl != null) {
+      // Link đọc: bên nào đổi sau lần đồng bộ trước thì lấy bên đó.
+      final rawUrl = (story.sourceUrl ?? '').trim();
+      final url = _merge<String>(
+        app: rawUrl.isEmpty ? null : rawUrl,
+        notion: row.text(mapping.urlProp),
+        base: base?.url,
+        hasBase: base?.url != null,
+        notionNewer: notionNewer,
+      );
+      if (url.conflict) conflicts++;
+      if (url.pull && url.value != null) {
         updated = updated.copyWith(
-          sourceUrl: notionUrl,
-          sourceWebsite: Uri.tryParse(notionUrl)?.host,
+          sourceUrl: url.value,
+          sourceWebsite: Uri.tryParse(url.value!)?.host,
         );
         fieldsPulled = true;
       }
@@ -343,8 +375,8 @@ class NotionTwoWaySync {
         );
       }
 
-      if (appUrl.isNotEmpty && notionUrl == null && types[mapping.urlProp] == 'url') {
-        properties[mapping.urlProp] = notionPropertyPayload(type: 'url', value: appUrl);
+      if (url.push && url.value != null && canPushUrl) {
+        properties[mapping.urlProp] = notionPropertyPayload(type: urlType!, value: url.value);
       }
 
       var pushOk = true;
@@ -370,6 +402,7 @@ class NotionTwoWaySync {
         bases[story.id] = NotionSyncBase(
           chapter: chapter.value,
           status: statusType == null && status.push ? base?.status : status.value,
+          url: !canPushUrl && url.push ? base?.url : url.value,
         );
       }
     }

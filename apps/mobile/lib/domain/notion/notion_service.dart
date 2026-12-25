@@ -196,6 +196,30 @@ class NotionService {
     };
   }
 
+  /// Tạo thêm cột kiểu URL trong database để có chỗ lưu link đọc.
+  Future<void> createUrlProperty({
+    required String token,
+    required String databaseId,
+    required String name,
+  }) async {
+    final response = await _client.patch(
+      Uri.parse('$_base/databases/$databaseId'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Notion-Version': _apiVersion,
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'properties': {
+          name: {'url': <String, dynamic>{}},
+        },
+      }),
+    );
+    if (response.statusCode != 200) {
+      throw NotionApiException(response.statusCode, _extractError(response.body));
+    }
+  }
+
   /// Updates only the given properties on an existing page. Does not send page body/HTML.
   Future<void> updatePageProperties({
     required String token,

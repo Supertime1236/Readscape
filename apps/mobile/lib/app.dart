@@ -13,6 +13,7 @@ import 'presentation/splash_gate.dart';
 import 'presentation/notion/notion_sync_screen.dart';
 import 'presentation/shell.dart';
 import 'presentation/theme.dart';
+import 'presentation/welcome_gate.dart';
 
 class BlReaderApp extends ConsumerStatefulWidget {
   const BlReaderApp({super.key});
@@ -77,7 +78,7 @@ class _BlReaderAppState extends ConsumerState<BlReaderApp> {
     ref.read(notionSyncControllerProvider.notifier).handleAuthCallback(uri);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = _nav.currentContext;
-      if (ctx == null || NotionSyncScreen.visible) return;
+      if (ctx == null || NotionSyncScreen.visible || WelcomeGate.active) return;
       Navigator.of(ctx).push(
         MaterialPageRoute<void>(builder: (_) => const NotionSyncScreen()),
       );
@@ -107,7 +108,7 @@ class _BlReaderAppState extends ConsumerState<BlReaderApp> {
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(brightness: Brightness.light),
       darkTheme: buildAppTheme(brightness: Brightness.dark),
-      home: const SplashGate(child: AppShell()),
+      home: const SplashGate(child: WelcomeGate(child: AppShell())),
     );
   }
 }

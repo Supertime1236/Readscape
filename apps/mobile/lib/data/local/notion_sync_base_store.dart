@@ -6,16 +6,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// sync with Notion. Comparing both sides to this snapshot is how the sync
 /// knows *which side changed* (instead of guessing from timestamps alone).
 class NotionSyncBase {
-  const NotionSyncBase({this.chapter, this.status});
+  const NotionSyncBase({this.chapter, this.status, this.url});
 
   final int? chapter;
   final String? status;
+  final String? url;
 
-  Map<String, Object?> toJson() => {'c': chapter, 's': status};
+  Map<String, Object?> toJson() => {'c': chapter, 's': status, 'u': url};
 
   static NotionSyncBase fromJson(Map<String, dynamic> json) => NotionSyncBase(
         chapter: (json['c'] as num?)?.toInt(),
         status: json['s'] as String?,
+        url: json['u'] as String?,
       );
 }
 
