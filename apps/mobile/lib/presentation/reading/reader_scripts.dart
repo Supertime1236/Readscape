@@ -541,6 +541,19 @@ const readerPageScript = readerEarlyScript +
   [500, 1500, 4000, 8000].forEach(function (d) { setTimeout(sweepSoon, d); });
   if (window.__blrClean) B.setClean(true);
   if (window.__blrAutoScroll) B.setAutoScroll(window.__blrAutoScroll);
+  // Danh sách link ảnh truyện của trang hiện tại, để Smart Offline lưu đúng ảnh đang xem.
+  window.__blrStoryUrls = function () {
+    var out = [], seen = {};
+    Array.prototype.forEach.call(document.images, function (i) {
+      var u = i.currentSrc || i.src;
+      if (!u || seen[u] || !/^https?:/i.test(u) || isGifImg(i)) return;
+      if (i.naturalWidth >= 400 && i.naturalHeight >= 300 && i.naturalHeight >= i.naturalWidth * 0.3) {
+        seen[u] = 1;
+        out.push(u);
+      }
+    });
+    return JSON.stringify(out);
+  };
   sweep();
 })();
 ''';

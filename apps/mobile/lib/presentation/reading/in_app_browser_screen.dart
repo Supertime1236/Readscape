@@ -11,6 +11,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/di/providers.dart';
+import '../../domain/smart_offline/html_images.dart';
+import '../../application/smart_offline/smart_offline_providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
@@ -130,6 +132,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   String? _pageHeading;
   String? _lastPageTitle;
   int _storyImageCount = 0;
+  String? _smartKey;
   bool _atEnd = false;
   bool _endApplied = false;
   double _scrollRatio = 0; // 0..1, last reported position on this page
@@ -490,6 +493,23 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     }
   }
 
+
+  Future<void> _smartSave() async {
+    final url = _currentUrl;
+    final chapter = _pageChapter ?? (url == null ? null : _chapterOf(url));
+    if (url == null || chapter == null || _storyImageCount < 3) return;
+    final key = '${_activeStory.id}/$chapter/$url';
+    if (_smartKey == key) return;
+    _smartKey = key;
+    Object? raw;
+    try {
+      raw = await _controller.runJavaScriptReturningResult(
+          'window.__blrStoryUrls ? window.__blrStoryUrls() : "[]"');
+    } catch (_) {}
+    await smartOfflineChapterOpened(ref,
+        story: _activeStory, url: url, chapter: chapter, imageUrls: smartParseJsUrlList(raw));
+  }
+
   /// Opens the chapter you last finished. Falls back to sourceUrl when there
   /// is none, or when it no longer matches the progress the story shows
   /// (edited by hand or synced from Notion).
@@ -574,6 +594,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         final n = (m['n'] as num).toInt();
         final sc = (m['story'] as num?)?.toInt();
         if (sc != null) _storyImageCount = sc;
+        _smartSave();
         if (n != _adsHidden) setState(() => _adsHidden = n);
       } else if (m['t'] == 'autoscroll') {
         final active = m['active'] as bool? ?? false;

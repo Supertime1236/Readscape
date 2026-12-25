@@ -20,6 +20,8 @@ import '../widgets/update_dialog.dart';
 import '../theme.dart';
 import '../widgets/icon_chip.dart';
 
+import 'smart_offline_section.dart';
+
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -197,6 +199,8 @@ class SettingsScreen extends ConsumerWidget {
                   ],
                 ),
               ),
+              const Divider(),
+              const SmartOfflineSection(),
               const Divider(),
               const ListTile(
                 title: Text('Cách ghi nhận đã đọc'),

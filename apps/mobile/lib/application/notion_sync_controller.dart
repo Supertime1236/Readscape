@@ -52,11 +52,12 @@ class NotionImportDraft {
 
   bool get isNew => existing == null;
 
+  /// Notion có chapter CAO HƠN trong app (chỉ lúc đó import mới ghi chapter).
   bool get chapterChanged {
     final e = existing;
     if (e == null || chapters == null) return false;
     final current = e.lastReadChapter ?? e.currentChapter;
-    return current != chapters;
+    return current == null || chapters! > current;
   }
 }
 
@@ -404,6 +405,16 @@ class NotionSyncController extends Notifier<NotionSyncState> {
     }
   }
 
+  /// Nhập các mục đã chọn.
+  ///
+  /// Truyện MỚI: tạo đầy đủ từ Notion.
+  /// Truyện ĐÃ CÓ: chỉ bổ sung, không ghi đè dữ liệu của bạn:
+  ///  - chapter: chỉ lấy của Notion khi CAO HƠN chapter trong app;
+  ///  - ghi chú (notes): chỉ điền khi đang trống;
+  ///  - tags: chỉ điền khi đang trống;
+  ///  - trạng thái: chỉ điền khi truyện chưa từng có nhãn Notion
+  ///    (còn lại để đồng bộ 2 chiều xử lý, vì nó so với lần đồng bộ trước);
+  ///  - link đọc: chỉ điền khi đang trống.
   Future<int> importSelected() async {
     final selected = state.drafts.where((d) => d.selected).toList();
     if (selected.isEmpty) return 0;
@@ -422,20 +433,27 @@ class NotionSyncController extends Notifier<NotionSyncState> {
       final existing = draft.existing;
 
       if (existing != null) {
+        final localChapter = existing.lastReadChapter ?? existing.currentChapter;
+        final notionChapter = draft.chapters;
+        final takeNotionChapter =
+            notionChapter != null && (localChapter == null || notionChapter > localChapter);
+        final hasLabel = (existing.customStatusLabel ?? '').trim().isNotEmpty;
+        final notesBlank = (existing.notes ?? '').trim().isEmpty;
+        final linkBlank = (existing.sourceUrl ?? '').trim().isEmpty;
+
+        // copyWith: tham số null = giữ nguyên giá trị hiện có.
         final updated = existing.copyWith(
-          status: draft.mappedStatus,
-          customStatusLabel: draft.customStatusLabel,
-          currentChapter: draft.chapters ?? existing.currentChapter,
-          lastReadChapter: draft.chapters ?? existing.lastReadChapter,
-          rating: draft.rating ?? existing.rating,
-          tags: draft.genres.isNotEmpty ? draft.genres : existing.tags,
-          notes: notes,
+          status: hasLabel ? null : draft.mappedStatus,
+          customStatusLabel: hasLabel ? null : draft.customStatusLabel,
+          currentChapter: takeNotionChapter ? notionChapter : null,
+          lastReadChapter: takeNotionChapter ? notionChapter : null,
+          rating: draft.rating,
+          tags: existing.tags.isEmpty && draft.genres.isNotEmpty ? draft.genres : null,
+          notes: notesBlank ? notes : null,
           updatedAt: now,
           notionPageId: draft.row.pageId,
-          sourceUrl: (existing.sourceUrl ?? '').trim().isEmpty ? draft.url : null,
-          sourceWebsite: (existing.sourceUrl ?? '').trim().isEmpty
-              ? Uri.tryParse(draft.url ?? '')?.host
-              : null,
+          sourceUrl: linkBlank ? draft.url : null,
+          sourceWebsite: linkBlank ? Uri.tryParse(draft.url ?? '')?.host : null,
         );
         await repo.upsert(updated);
       } else {

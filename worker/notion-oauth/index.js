@@ -7,9 +7,16 @@
 //   POST /v1/chat/completions   AI miễn phí dựng sẵn (định dạng OpenAI) để app không bắt người dùng nhập key.
 //   GET  /v1/models             danh sách model giả, cho màn Cài đặt.
 //
-// Secrets (đặt bằng `wrangler secret put`): NOTION_CLIENT_ID, NOTION_CLIENT_SECRET.
+// Secrets (đặt bằng `wrangler secret put`):
+//   NOTION_CLIENT_ID, NOTION_CLIENT_SECRET
+//   APP_TOKEN   chuỗi bí mật app gửi kèm khi gọi AI (header Authorization: Bearer <APP_TOKEN>).
+//               Không đặt thì AI dựng sẵn bị TẮT (trả 503).
 // AI: mặc định dùng Workers AI (binding `AI`, miễn phí, hạn mức ngày nhỏ). Đặt thêm
 // GROQ_API_KEY (miễn phí) để dùng Groq với hạn mức lớn hơn; GROQ_MODEL tuỳ chọn.
+//
+// Giới hạn tần suất:
+//   - Nếu có binding `RATE_LIMITER` (Cloudflare Rate Limiting) thì dùng nó, khoá theo IP.
+//   - Không có thì dùng bộ đếm trong bộ nhớ của từng isolate (yếu hơn, nhưng vẫn chặn spam đơn giản).
 
 const NOTION_TOKEN_URL = 'https://api.notion.com/v1/oauth/token';
 const APP_SCHEME = 'blreader://notion-auth';
@@ -17,11 +24,62 @@ const APP_SCHEME = 'blreader://notion-auth';
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-function json(body, status = 200) {
+function json(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extraHeaders },
   });
+}
+
+// ------------------------------------------------------------ chống lạm dụng
+const WINDOW_MS = 60_000;
+const MAX_PER_WINDOW = 20; // số lần gọi mỗi IP mỗi phút (bộ đếm trong bộ nhớ)
+const MAX_BODY_BYTES = 32 * 1024;
+const hits = new Map();
+
+function localLimited(key) {
+  const now = Date.now();
+  if (hits.size > 5000) {
+    for (const [k, v] of hits) if (now - v.start > WINDOW_MS) hits.delete(k);
+  }
+  const h = hits.get(key);
+  if (!h || now - h.start > WINDOW_MS) {
+    hits.set(key, { start: now, n: 1 });
+    return false;
+  }
+  h.n += 1;
+  return h.n > MAX_PER_WINDOW;
+}
+
+/** true nếu IP này đang gọi quá nhiều. */
+async function limited(env, request) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === 'function') {
+    try {
+      const { success } = await env.RATE_LIMITER.limit({ key: ip });
+      return !success;
+    } catch (_) {
+      // binding lỗi thì rơi xuống bộ đếm cục bộ
+    }
+  }
+  return localLimited(ip);
+}
+
+function bearer(request) {
+  const h = request.headers.get('Authorization') || '';
+  return h.startsWith('Bearer ') ? h.slice(7).trim() : '';
+}
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+function tooLarge(request) {
+  const len = Number(request.headers.get('Content-Length'));
+  return Number.isFinite(len) && len > MAX_BODY_BYTES;
 }
 
 function callbackPage(url) {
@@ -49,6 +107,10 @@ a{display:inline-block;margin-top:24px;padding:12px 24px;border-radius:999px;bac
 }
 
 async function exchange(request, env, url) {
+  if (tooLarge(request)) return json({ message: 'Yêu cầu quá lớn.' }, 413);
+  if (await limited(env, request)) {
+    return json({ message: 'Quá nhiều yêu cầu. Thử lại sau.' }, 429, { 'Retry-After': '60' });
+  }
   let code;
   try {
     ({ code } = await request.json());
@@ -92,6 +154,21 @@ const MAX_CHARS = 6000;
 const MAX_TOKENS = 500;
 
 async function chat(request, env) {
+  // 1. Tắt hẳn nếu chưa cấu hình APP_TOKEN: không để AI mở cho mọi người.
+  if (!env.APP_TOKEN) return json({ error: { message: 'Máy chủ chưa bật AI.' } }, 503);
+
+  // 2. Giới hạn tần suất trước, để không ai dò token được nhanh.
+  if (await limited(env, request)) {
+    return json({ error: { message: 'Quá nhiều yêu cầu. Thử lại sau.' } }, 429, { 'Retry-After': '60' });
+  }
+
+  // 3. Xác thực.
+  if (!safeEqual(bearer(request), env.APP_TOKEN)) {
+    return json({ error: { message: 'Không được phép.' } }, 401);
+  }
+
+  if (tooLarge(request)) return json({ error: { message: 'Yêu cầu quá lớn.' } }, 413);
+
   let body;
   try {
     body = await request.json();

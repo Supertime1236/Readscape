@@ -8,6 +8,7 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'application/notion_sync_controller.dart';
 import 'presentation/incoming/incoming_url.dart';
 import 'presentation/library/add_story_sheet.dart';
+import 'application/smart_offline/smart_offline_providers.dart';
 import 'presentation/splash_gate.dart';
 import 'presentation/notion/notion_sync_screen.dart';
 import 'presentation/shell.dart';
@@ -29,6 +30,8 @@ class _BlReaderAppState extends ConsumerState<BlReaderApp> {
   void initState() {
     super.initState();
     _listenIncoming();
+    // Smart Offline: lên lịch tải/dọn dẹp trong lúc app mở.
+    ref.read(smartSchedulerProvider).start();
   }
 
   Future<void> _listenIncoming() async {

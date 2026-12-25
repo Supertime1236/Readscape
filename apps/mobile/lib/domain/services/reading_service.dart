@@ -68,11 +68,18 @@ class ReadingService {
     );
   }
 
+  /// Ghi nhận một chapter đã đọc: lịch sử, số chapter hôm nay, phiên đọc, tiến độ truyện.
+  ///
+  /// [enforceLimit] = true (mặc định, màn Đọc): hết giới hạn thì KHÔNG ghi nhận và trả `ok: false`.
+  /// [enforceLimit] = false (tab trình duyệt trong app): trang web không chặn được việc bạn
+  /// đang đọc, nên vẫn ghi nhận đủ (thống kê đúng) và chỉ trả [MarkReadResult.message]
+  /// để app cảnh báo đã hết giới hạn.
   Future<MarkReadResult> confirmChapterRead({
     required Story story,
     required int chapter,
     required String source,
     String? url,
+    bool enforceLimit = true,
   }) async {
     final settings = await _settings.get();
     final now = _clock.now();
@@ -93,7 +100,7 @@ class ReadingService {
     final already = previous.any((e) => e.chapter == chapter);
     final newForToday = !already;
 
-    if (newForToday && !decision.allowed) {
+    if (enforceLimit && newForToday && !decision.allowed) {
       return MarkReadResult(
         ok: false,
         decision: decision,
