@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Required for network calls (e.g. syncing with the Notion API). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Required so the in-app updater can open the downloaded APK in the system installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Required on Android 13+ to show the "currently reading" notification. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Required to show the Messenger-like floating read bubble over other apps/screens. -->
