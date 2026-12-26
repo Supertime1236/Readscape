@@ -20,8 +20,11 @@ final storyCoverProvider = FutureProvider.family<String?, CoverKey>((ref, key) a
   final cached = await cache.get(key.id);
   if (cached != null) return cached.isEmpty ? null : sharpenCoverUrl(cached);
 
-  final url = await ref.read(coverImageServiceProvider).findCoverUrl(key.title);
-  await cache.set(key.id, url ?? '');
+  final covers = ref.read(coverImageServiceProvider);
+  final before = covers.failures;
+  final url = await covers.findCoverUrl(key.title);
+  // Lỗi mạng thì không ghi nhớ "không có ảnh".
+  if (url != null || covers.failures == before) await cache.set(key.id, url ?? '');
   return url == null ? null : sharpenCoverUrl(url);
 });
 

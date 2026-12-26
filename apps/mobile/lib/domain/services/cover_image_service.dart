@@ -21,6 +21,9 @@ class CoverImageService {
 
   final http.Client _client;
 
+  /// Số lần gọi mạng bị lỗi, để phân biệt "không tìm thấy" với "chưa tìm được".
+  int failures = 0;
+
   static const _mangaDexBase = 'https://api.mangadex.org';
   static const _aniListEndpoint = 'https://graphql.anilist.co';
   static const _mangaUpdatesSearch = 'https://api.mangaupdates.com/v1/series/search';
@@ -79,7 +82,10 @@ class CoverImageService {
             }),
           )
           .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) return null;
+      if (response.statusCode != 200) {
+        failures++;
+        return null;
+      }
 
       final decoded = jsonDecode(response.body) as Map<String, dynamic>;
       final media = (decoded['data']?['Page']?['media'] as List?) ?? const [];
@@ -98,7 +104,9 @@ class CoverImageService {
         final url = (cover?['large'] as String?) ?? (cover?['medium'] as String?);
         if (url != null) return url;
       }
-    } catch (_) {}
+    } catch (_) {
+      failures++;
+    }
     return null;
   }
 
@@ -111,7 +119,10 @@ class CoverImageService {
             body: jsonEncode({'search': query, 'perpage': 5}),
           )
           .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) return null;
+      if (response.statusCode != 200) {
+        failures++;
+        return null;
+      }
 
       final decoded = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
       final results = (decoded['results'] as List?) ?? const [];
@@ -127,7 +138,9 @@ class CoverImageService {
         final image = (url?['original'] as String?) ?? (url?['thumb'] as String?);
         if (image != null && image.isNotEmpty) return image;
       }
-    } catch (_) {}
+    } catch (_) {
+      failures++;
+    }
     return null;
   }
 
@@ -140,7 +153,10 @@ class CoverImageService {
         'order[relevance]': 'desc',
       });
       final response = await _client.get(uri).timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) return null;
+      if (response.statusCode != 200) {
+        failures++;
+        return null;
+      }
 
       final decoded = jsonDecode(response.body) as Map<String, dynamic>;
       final results = (decoded['data'] as List?) ?? const [];
@@ -170,7 +186,9 @@ class CoverImageService {
           }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      failures++;
+    }
     return null;
   }
 

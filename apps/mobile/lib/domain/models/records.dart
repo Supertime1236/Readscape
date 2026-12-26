@@ -57,7 +57,7 @@ class UserSettings {
     readingDetection: 'manual',
     allowAiMetadata: true,
     allowAiPageText: false,
-    allowCloudAi: true,
+    allowCloudAi: false,
     aiProviderId: 'cloud',
     aiModel: 'on-device-notes',
     chapterConfidenceThreshold: 0.8,

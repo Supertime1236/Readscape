@@ -94,6 +94,7 @@ class CoverRepairController extends Notifier<CoverRepairState> {
       state = state.copyWith(current: story.title);
 
       String? url;
+      final before = covers.failures;
       try {
         url = await covers.findCoverUrl(story.title);
       } catch (_) {}
@@ -115,7 +116,7 @@ class CoverRepairController extends Notifier<CoverRepairState> {
         } catch (_) {}
       }
 
-      await cache.set(story.id, url ?? '');
+      if (url != null || covers.failures == before) await cache.set(story.id, url ?? '');
       if (url != null) found++;
       done++;
       ref.invalidate(storyCoverProvider(story.coverKey));

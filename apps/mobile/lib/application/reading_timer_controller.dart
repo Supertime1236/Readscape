@@ -88,7 +88,10 @@ class ReadingTimerController extends Notifier<ReadingTimerState> {
     final minutes = s ~/ 60;
     while (_creditedMinutes < minutes) {
       _creditedMinutes++;
-      unawaited(ref.read(readingServiceProvider).addMinutes(1));
+      // Tab trình duyệt trong app đang tự đếm thì không cộng lần nữa.
+      if (!ref.read(inAppBrowserActiveProvider)) {
+        unawaited(ref.read(readingServiceProvider).addMinutes(1));
+      }
     }
     unawaited(_stopIfTimeLimitReached());
 

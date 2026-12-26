@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -77,7 +79,12 @@ final settingsProvider = StreamProvider<UserSettings>((ref) {
 
 final todayRecordProvider = StreamProvider<DailyReadingRecord>((ref) {
   final clock = ref.watch(clockProvider);
-  return ref.watch(dailyRepositoryProvider).watch(clock.now());
+  final now = clock.now();
+  // Qua nửa đêm thì theo dõi bản ghi của ngày mới.
+  final midnight = DateTime(now.year, now.month, now.day + 1);
+  final timer = Timer(midnight.difference(now) + const Duration(seconds: 1), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
+  return ref.watch(dailyRepositoryProvider).watch(now);
 });
 
 final queueProvider = StreamProvider<List<QueueItem>>((ref) {
@@ -196,7 +203,9 @@ final coverUrlProvider = FutureProvider.family<String?, Story>((ref, story) asyn
   final cached = await cache.get(story.id);
   if (cached != null) return cached.isEmpty ? null : cached;
 
-  final url = await ref.read(coverImageServiceProvider).findCoverUrl(story.title);
-  await cache.set(story.id, url ?? '');
+  final covers = ref.read(coverImageServiceProvider);
+  final before = covers.failures;
+  final url = await covers.findCoverUrl(story.title);
+  if (url != null || covers.failures == before) await cache.set(story.id, url ?? '');
   return url;
 });

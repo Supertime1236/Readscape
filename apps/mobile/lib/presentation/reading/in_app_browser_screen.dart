@@ -143,6 +143,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   // answers with its list of story image URLs.
   OfflineQuality _dlQuality = OfflineQuality.light;
   bool _downloading = false;
+  // Chỉ nhận danh sách ảnh ngay sau khi người dùng bấm tải.
+  bool _awaitingImages = false;
 
   // Hidden second WebView that warms up the next chapter (HTML, JS, first
   // images, Cloudflare check) so opening it is fast. The visible one covers it.
@@ -428,6 +430,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (q == null || !mounted) return;
     _dlQuality = q;
     setState(() => _toast = 'Đang lấy danh sách ảnh...');
+    _awaitingImages = true;
     _js('window.__blr&&window.__blr.getImages()');
   }
 
@@ -525,7 +528,9 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getString('$_resumePrefix${_activeStory.id}');
       final expected = _activeStory.lastReadChapter ?? _activeStory.currentChapter;
-      if (saved != null && expected != null && _chapterOf(saved) == expected) url = saved;
+      final at = saved == null ? null : _chapterOf(saved);
+      // Chap đang đọc dở (kế tiếp chap đã đọc xong) cũng được mở lại.
+      if (at != null && expected != null && (at == expected || at == expected + 1)) url = saved;
     } catch (_) {}
     if (!mounted || url == null) return;
     final host = Uri.tryParse(url)?.host;
@@ -558,6 +563,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     _lastPageTitle = null;
     _storyImageCount = 0;
     _pendingChapter = null;
+    _awaitingImages = false;
     _resumeHint = null;
     _adsHidden = 0;
     _atEnd = false;
@@ -600,8 +606,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         if (mounted && active != _autoScrolling) {
           setState(() => _autoScrolling = active);
         }
-      } else if (m['t'] == 'images') {
-        _finishDownload([for (final u in (m['urls'] as List? ?? const [])) '$u']);
+      } else if (m['t'] == 'images' && _awaitingImages) {
+        _awaitingImages = false;
+        _finishDownload([
+          for (final u in (m['urls'] as List? ?? const []))
+            if (const ['http', 'https'].contains(Uri.tryParse('$u')?.scheme)) '$u',
+        ].take(400).toList());
       }
     } catch (_) {
       // malformed message from a page: ignore
@@ -1088,8 +1098,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       final chapter = resolved.chapter;
       final alreadyAt = _activeStory.lastReadChapter ?? _activeStory.currentChapter;
 
-      if (chapter != null && resolved.isReliable) {
-        if (chapter != alreadyAt || url != _activeStory.sourceUrl) {
+      // Thoát tab không được lùi tiến độ, cũng không tính chap mới mở mà chưa đọc.
+      final finished = chapter != null &&
+          (alreadyAt == null || chapter > alreadyAt) &&
+          _scrollRatio >= 0.9;
+      if (chapter != null && resolved.isReliable && (finished || chapter == alreadyAt)) {
+        if (finished || url != _activeStory.sourceUrl) {
           final saved = await _saveStoryChapter(
             result: resolved.result,
             chapter: chapter,
@@ -1434,4 +1448,4 @@ class _NavBubble extends StatelessWidget {
       ),
     );
   }
-} 
+}

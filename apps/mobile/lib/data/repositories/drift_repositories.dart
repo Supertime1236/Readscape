@@ -44,18 +44,39 @@ class DriftStoryRepository implements StoryRepository {
 
   @override
   Future<void> delete(String id) async {
-    await (_db.delete(_db.stories)..where((t) => t.id.equals(id))).go();
+    await _db.transaction(() async {
+      final characterIds = (await (_db.select(_db.characters)..where((t) => t.storyId.equals(id))).get())
+          .map((c) => c.id)
+          .toList();
+      await (_db.delete(_db.characterEvents)..where((t) => t.characterId.isIn(characterIds))).go();
+      await (_db.delete(_db.characters)..where((t) => t.storyId.equals(id))).go();
+      await (_db.delete(_db.chapters)..where((t) => t.storyId.equals(id))).go();
+      await (_db.delete(_db.readingSessions)..where((t) => t.storyId.equals(id))).go();
+      await (_db.delete(_db.readingHistory)..where((t) => t.storyId.equals(id))).go();
+      await (_db.delete(_db.dailyLimits)..where((t) => t.storyId.equals(id))).go();
+      await (_db.delete(_db.bookmarks)..where((t) => t.storyId.equals(id))).go();
+      await (_db.delete(_db.aiSummaries)..where((t) => t.storyId.equals(id))).go();
+      await (_db.delete(_db.readingQueue)..where((t) => t.storyId.equals(id))).go();
+      await (_db.delete(_db.stories)..where((t) => t.id.equals(id))).go();
+    });
     await _enqueue('story', id, 'delete');
   }
 
   @override
   Future<Story?> findBySourceUrl(String url) async {
-    final row =
-        await (_db.select(_db.stories)..where((t) => t.sourceUrl.equals(url))).getSingleOrNull();
+    final row = await (_db.select(_db.stories)
+          ..where((t) => t.sourceUrl.equals(url))
+          ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
+          ..limit(1))
+        .getSingleOrNull();
     return row == null ? null : storyFromRow(row);
   }
 
   Future<void> _enqueue(String type, String id, String op) async {
+    // Mỗi mục chỉ giữ thay đổi mới nhất, bảng không phình mãi.
+    await (_db.delete(_db.syncState)
+          ..where((t) => t.entityType.equals(type) & t.entityId.equals(id)))
+        .go();
     await _db.into(_db.syncState).insert(
           SyncStateCompanion.insert(
             id: _uuid.v4(),
