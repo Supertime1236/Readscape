@@ -17,6 +17,10 @@ class WelcomeGate extends ConsumerStatefulWidget {
   /// Đang ở màn chào (hoặc chưa kiểm tra xong): app không tự mở màn Đồng bộ Notion.
   static bool active = true;
 
+  /// Widget test bỏ qua màn chào, vì nó cần plugin đọc file thật.
+  @visibleForTesting
+  static bool skipForTest = false;
+
   @override
   ConsumerState<WelcomeGate> createState() => _WelcomeGateState();
 }
@@ -30,7 +34,12 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _check();
+    if (WelcomeGate.skipForTest) {
+      WelcomeGate.active = false;
+      _show = false;
+    } else {
+      _check();
+    }
   }
 
   @override
