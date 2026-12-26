@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../repositories/repositories.dart';
 
 /// Dán "Web client ID" lấy từ Google Cloud Console vào đây (không phải mật khẩu).
-const googleServerClientId = '413030865895-r0cm9gtcn86miuuoqnfceh2b9rnktel7.apps.googleusercontent.com';
+const googleServerClientId = '413030865895-9l7r8cera07foe08bj242og3jnthht11.apps.googleusercontent.com';
 
 /// Sao lưu toàn bộ dữ liệu vào thư mục ẩn của app trong Google Drive người dùng.
 class GoogleBackup {
