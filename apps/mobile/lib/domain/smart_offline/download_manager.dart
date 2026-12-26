@@ -442,7 +442,7 @@ class DownloadManager {
     final files = dir
         .listSync()
         .whereType<File>()
-        .where((f) => RegExp(r'/\d{3}\.[a-z]+$').hasMatch(f.path))
+        .where((f) => RegExp(r'[/\\]\d{3}\.[a-z]+$').hasMatch(f.path))
         .toList()
       ..sort((a, b) => a.path.compareTo(b.path));
 
@@ -465,7 +465,7 @@ class DownloadManager {
           await tmp.writeAsBytes(out, flush: true);
           final target = '${dir.path}/$stem${extensionFor(sniffFormat(out))}';
           await tmp.rename(target);
-          if (target != f.path) await f.delete();
+          if (target.split('/').last != base) await f.delete();
           done.add('$stem${extensionFor(sniffFormat(out))}');
           optimized++;
         } else {
@@ -499,7 +499,7 @@ class DownloadManager {
     final pages = dir
         .listSync()
         .whereType<File>()
-        .where((f) => RegExp(r'/\d{3}\.[a-z]+$').hasMatch(f.path))
+        .where((f) => RegExp(r'[/\\]\d{3}\.[a-z]+$').hasMatch(f.path))
         .toList();
     if (pages.length != expectedPages) return false;
     for (final f in pages) {

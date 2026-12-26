@@ -181,6 +181,8 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
   /// Runs a two-way sync when "Tự động đồng bộ với Notion" is on. Skips quietly
   /// if one just ran or Notion isn't connected.
   Future<void> _autoSync({Duration minGap = const Duration(minutes: 2)}) async {
+    // Hẹn giờ lúc khởi động có thể nổ sau khi màn hình đã đóng.
+    if (!mounted) return;
     final settings = ref.read(settingsProvider).valueOrNull;
     if (settings == null || !settings.autoPushNotion) return;
     final result = await ref.read(notionTwoWaySyncProvider).syncIfDue(minGap: minGap);

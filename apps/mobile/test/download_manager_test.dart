@@ -241,7 +241,7 @@ Future<void> main() async {
       check('Nén: hoàn tất', e.state == SmartState.completed, '${e.state}');
       check('Nén: cả 3 ảnh được tối ưu', e.optimizedPages == 3 && opt.calls == 3, '${e.optimizedPages} ${opt.calls}');
       check('Nén: dung lượng giảm', e.bytes < 3 * 100 * 1024 * 0.6, '${e.bytes}');
-      check('Nén: chỉ còn một bản mỗi trang', Directory('${root.path}/s7/1').listSync().where((x) => RegExp(r'/\d{3}\.').hasMatch(x.path)).length == 3);
+      check('Nén: chỉ còn một bản mỗi trang', Directory('${root.path}/s7/1').listSync().where((x) => RegExp(r'[/\\]\d{3}\.').hasMatch(x.path)).length == 3);
       check('Nén: ghi nhận chế độ', e.mode == ImageMode.saveStorage);
       f.total; // dùng biến
     }
