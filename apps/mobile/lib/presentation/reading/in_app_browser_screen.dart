@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'ad_hosts.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/di/providers.dart';
+import '../../domain/smart_offline/html_images.dart';
+import '../../application/smart_offline/smart_offline_providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
@@ -75,7 +78,10 @@ class InAppBrowserScreen extends ConsumerStatefulWidget {
     super.key,
     required this.initialStory,
     this.startUrl,
+    this.onExitUrl,
     this.startRatio,
+    this.searchMode = false,
+    
   });
 
   final Story initialStory;
@@ -84,6 +90,8 @@ class InAppBrowserScreen extends ConsumerStatefulWidget {
   /// scrolled to [startRatio] (0..1) once it has loaded.
   final String? startUrl;
   final double? startRatio;
+  final bool searchMode;
+  final Future<void> Function(String url)? onExitUrl;
 
   @override
   ConsumerState<InAppBrowserScreen> createState() => _InAppBrowserScreenState();
@@ -123,11 +131,13 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   String? _pageHeading;
   String? _lastPageTitle;
   int _storyImageCount = 0;
+  String? _smartKey;
   bool _atEnd = false;
   bool _endApplied = false;
   double _scrollRatio = 0; // 0..1, last reported position on this page
   bool _usedStartRatio = false;
   bool _exiting = false;
+  bool _searchLocked = false;
 
   // Offline download: quality picked in the sheet, used when the page
   // answers with its list of story image URLs.
@@ -482,6 +492,23 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     }
   }
 
+
+  Future<void> _smartSave() async {
+    final url = _currentUrl;
+    final chapter = _pageChapter ?? (url == null ? null : _chapterOf(url));
+    if (url == null || chapter == null || _storyImageCount < 3) return;
+    final key = '${_activeStory.id}/$chapter/$url';
+    if (_smartKey == key) return;
+    _smartKey = key;
+    Object? raw;
+    try {
+      raw = await _controller.runJavaScriptReturningResult(
+          'window.__blrStoryUrls ? window.__blrStoryUrls() : "[]"');
+    } catch (_) {}
+    await smartOfflineChapterOpened(ref,
+        story: _activeStory, url: url, chapter: chapter, imageUrls: smartParseJsUrlList(raw));
+  }
+
   /// Opens the chapter you last finished. Falls back to sourceUrl when there
   /// is none, or when it no longer matches the progress the story shows
   /// (edited by hand or synced from Notion).
@@ -566,6 +593,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         final n = (m['n'] as num).toInt();
         final sc = (m['story'] as num?)?.toInt();
         if (sc != null) _storyImageCount = sc;
+        _smartSave();
         if (n != _adsHidden) setState(() => _adsHidden = n);
       } else if (m['t'] == 'autoscroll') {
         final active = m['active'] as bool? ?? false;
@@ -745,6 +773,14 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (uri.scheme == 'about') return NavigationDecision.navigate;
     // intent://, market://, javascript: ... open other apps or run code.
     if (uri.scheme != 'http' && uri.scheme != 'https') return NavigationDecision.prevent;
+    if (isAdHost(uri.host)) return NavigationDecision.prevent;
+    if (widget.searchMode && !_searchLocked && !_allowedSites.contains(_siteOf(uri.host))) {
+      _searchLocked = true;
+      _allowedSites
+        ..clear()
+        ..add(_siteOf(uri.host));
+      return NavigationDecision.navigate;
+    }
     if (_allowedSites.isEmpty || _allowedSites.contains(_siteOf(uri.host))) {
       return NavigationDecision.navigate;
     }
@@ -1398,4 +1434,4 @@ class _NavBubble extends StatelessWidget {
       ),
     );
   }
-}
+} 
