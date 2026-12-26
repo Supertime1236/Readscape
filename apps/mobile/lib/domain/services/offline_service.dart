@@ -23,6 +23,7 @@ class OfflineChapter {
     required this.quality,
     required this.pages,
     required this.bytes,
+    this.auto = false,
   });
 
   final String storyId;
@@ -30,6 +31,9 @@ class OfflineChapter {
   final OfflineQuality quality;
   final int pages;
   final int bytes;
+
+  /// Chap do Smart Offline tự tải.
+  final bool auto;
 
   String get key => '$storyId/$chapter';
 }
@@ -120,73 +124,78 @@ class OfflineService {
     return ok;
   }
 
+  Future<Directory> _smartRoot() async =>
+      Directory(p.join((await getApplicationDocumentsDirectory()).path, 'smart_offline'));
+
+  static bool _isImage(File f) => !f.path.endsWith('.json') &&
+      !f.path.endsWith('.part') &&
+      !f.path.endsWith('.opt');
+
+  static List<File> _images(Directory d) => !d.existsSync()
+      ? []
+      : (d.listSync().whereType<File>().where(_isImage).toList()
+        ..sort((a, b) => a.path.compareTo(b.path)));
+
+  /// Ảnh của một chap: bản tải tay trước, không có thì lấy bản Smart Offline.
   Future<List<File>> pages(String storyId, int chapter) async {
-    final dir = await _chapterDir(storyId, chapter);
-    return dir
-        .listSync()
-        .whereType<File>()
-        .where((f) => p.basename(f.path) != _meta)
-        .toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
+    final manual = _images(Directory(p.join((await _root()).path, storyId, '$chapter')));
+    if (manual.isNotEmpty) return manual;
+    final d = Directory(p.join((await _smartRoot()).path, storyId, '$chapter'));
+    // meta.json chỉ có khi Smart Offline đã tải xong cả chap.
+    return File(p.join(d.path, _meta)).existsSync() ? _images(d) : [];
   }
 
-  Future<List<int>> downloadedChapters(String storyId) async {
-    final d = Directory(p.join((await _root()).path, storyId));
-    if (!await d.exists()) return [];
-    return d
-        .listSync()
-        .whereType<Directory>()
-        .map((e) => int.tryParse(p.basename(e.path)))
-        .whereType<int>()
-        .toList()
-      ..sort();
-  }
+  Future<List<int>> downloadedChapters(String storyId) async =>
+      [for (final c in await listAll(storyId: storyId)) c.chapter];
 
-  /// Mọi chap đã tải (của một bộ nếu có [storyId]), kèm chất lượng và dung lượng.
+  /// Mọi chap đã tải (của một bộ nếu có [storyId]), gồm cả chap Smart Offline tự tải.
   Future<List<OfflineChapter>> listAll({String? storyId}) async {
-    final root = await _root();
-    if (!await root.exists()) return [];
-    final stories = storyId != null
-        ? [Directory(p.join(root.path, storyId))]
-        : root.listSync().whereType<Directory>().toList();
-    final out = <OfflineChapter>[];
-    for (final s in stories) {
-      if (!await s.exists()) continue;
-      final id = p.basename(s.path);
-      for (final c in s.listSync().whereType<Directory>()) {
-        final n = int.tryParse(p.basename(c.path));
-        if (n == null) continue;
-        var bytes = 0, count = 0;
-        var quality = OfflineQuality.light;
-        for (final f in c.listSync().whereType<File>()) {
-          bytes += await f.length();
-          if (p.basename(f.path) == _meta) {
-            try {
-              final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-              quality = OfflineQuality.values.firstWhere(
-                (q) => q.name == m['quality'],
-                orElse: () => OfflineQuality.light,
-              );
-            } catch (_) {}
-          } else {
-            count++;
+    final found = <String, OfflineChapter>{};
+    for (final auto in [false, true]) {
+      final root = auto ? await _smartRoot() : await _root();
+      if (!await root.exists()) continue;
+      final stories = storyId != null
+          ? [Directory(p.join(root.path, storyId))]
+          : root.listSync().whereType<Directory>().toList();
+      for (final s in stories) {
+        if (!await s.exists()) continue;
+        final id = p.basename(s.path);
+        for (final c in s.listSync().whereType<Directory>()) {
+          final n = int.tryParse(p.basename(c.path));
+          if (n == null) continue;
+          final meta = File(p.join(c.path, _meta));
+          if (auto && !meta.existsSync()) continue;
+          final images = _images(c);
+          if (images.isEmpty) continue;
+          var bytes = 0;
+          for (final f in images) {
+            bytes += await f.length();
           }
+          var quality = OfflineQuality.light;
+          try {
+            final m = jsonDecode(await meta.readAsString()) as Map<String, dynamic>;
+            quality = OfflineQuality.values.firstWhere(
+              (q) => q.name == m['quality'],
+              orElse: () => OfflineQuality.light,
+            );
+          } catch (_) {}
+          final item = OfflineChapter(
+            storyId: id,
+            chapter: n,
+            quality: quality,
+            pages: images.length,
+            bytes: bytes,
+            auto: auto,
+          );
+          found.putIfAbsent(item.key, () => item);
         }
-        if (count == 0) continue;
-        out.add(OfflineChapter(
-          storyId: id,
-          chapter: n,
-          quality: quality,
-          pages: count,
-          bytes: bytes,
-        ));
       }
     }
-    out.sort((a, b) {
-      final c = a.storyId.compareTo(b.storyId);
-      return c != 0 ? c : a.chapter.compareTo(b.chapter);
-    });
-    return out;
+    return found.values.toList()
+      ..sort((a, b) {
+        final c = a.storyId.compareTo(b.storyId);
+        return c != 0 ? c : a.chapter.compareTo(b.chapter);
+      });
   }
 
   Future<void> delete(String storyId, int chapter) async {

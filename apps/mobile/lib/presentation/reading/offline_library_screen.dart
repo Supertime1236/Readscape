@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../application/smart_offline/smart_offline_providers.dart';
 import '../../core/di/providers.dart';
 import '../../domain/models/story.dart';
 import '../../domain/services/offline_service.dart';
@@ -48,6 +49,9 @@ class _OfflineLibraryScreenState extends ConsumerState<OfflineLibraryScreen> {
       ),
     );
     if (ok != true) return;
+    // Bản Smart Offline phải xoá qua bộ quản lý để chỉ mục của nó cập nhật theo.
+    final smart = await ref.read(smartManagerProvider.future);
+    await smart.deleteEntries([for (final c in picked) c.key]);
     await ref.read(offlineServiceProvider).deleteMany(picked);
     _selected.clear();
     _reload();
@@ -155,13 +159,17 @@ class _OfflineLibraryScreenState extends ConsumerState<OfflineLibraryScreen> {
                                   : const Icon(Icons.download_done),
                               title: Text('Chap ${c.chapter}'),
                               subtitle: Text(
-                                '${c.quality.label} · ${c.pages} ảnh · ${OfflineService.fmt(c.bytes)}',
+                                '${c.auto ? 'Smart Offline' : c.quality.label} · ${c.pages} ảnh · ${OfflineService.fmt(c.bytes)}',
                               ),
                               onLongPress: () => _toggle(c),
                               onTap: () async {
                                 if (_selecting) {
                                   _toggle(c);
                                   return;
+                                }
+                                if (c.auto) {
+                                  // Ghi nhận đã mở để Smart Offline dọn dẹp đúng thứ tự.
+                                  ref.read(smartManagerProvider).valueOrNull?.touch(c.key);
                                 }
                                 await Navigator.of(context).push(
                                   MaterialPageRoute<void>(
