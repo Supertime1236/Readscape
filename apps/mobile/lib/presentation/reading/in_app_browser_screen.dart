@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'ad_hosts.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,8 +10,6 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/di/providers.dart';
-import '../../domain/smart_offline/html_images.dart';
-import '../../application/smart_offline/smart_offline_providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
@@ -78,10 +75,7 @@ class InAppBrowserScreen extends ConsumerStatefulWidget {
     super.key,
     required this.initialStory,
     this.startUrl,
-    this.onExitUrl,
     this.startRatio,
-    this.searchMode = false,
-    
   });
 
   final Story initialStory;
@@ -90,8 +84,6 @@ class InAppBrowserScreen extends ConsumerStatefulWidget {
   /// scrolled to [startRatio] (0..1) once it has loaded.
   final String? startUrl;
   final double? startRatio;
-  final bool searchMode;
-  final Future<void> Function(String url)? onExitUrl;
 
   @override
   ConsumerState<InAppBrowserScreen> createState() => _InAppBrowserScreenState();
@@ -120,7 +112,6 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   // Blocked main-frame requests, by host (latest URL wins). Shown from the
   // shield icon in the app bar.
   final _blocked = <String, Uri>{};
-  
 
   // Per-page state; reset on every new URL.
   String? _nextUrl;
@@ -132,13 +123,11 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   String? _pageHeading;
   String? _lastPageTitle;
   int _storyImageCount = 0;
-  String? _smartKey;
   bool _atEnd = false;
   bool _endApplied = false;
   double _scrollRatio = 0; // 0..1, last reported position on this page
   bool _usedStartRatio = false;
   bool _exiting = false;
-  bool _searchLocked = false;
 
   // Offline download: quality picked in the sheet, used when the page
   // answers with its list of story image URLs.
@@ -493,23 +482,6 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     }
   }
 
-
-  Future<void> _smartSave() async {
-    final url = _currentUrl;
-    final chapter = _pageChapter ?? (url == null ? null : _chapterOf(url));
-    if (url == null || chapter == null || _storyImageCount < 3) return;
-    final key = '${_activeStory.id}/$chapter/$url';
-    if (_smartKey == key) return;
-    _smartKey = key;
-    Object? raw;
-    try {
-      raw = await _controller.runJavaScriptReturningResult(
-          'window.__blrStoryUrls ? window.__blrStoryUrls() : "[]"');
-    } catch (_) {}
-    await smartOfflineChapterOpened(ref,
-        story: _activeStory, url: url, chapter: chapter, imageUrls: smartParseJsUrlList(raw));
-  }
-
   /// Opens the chapter you last finished. Falls back to sourceUrl when there
   /// is none, or when it no longer matches the progress the story shows
   /// (edited by hand or synced from Notion).
@@ -594,7 +566,6 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         final n = (m['n'] as num).toInt();
         final sc = (m['story'] as num?)?.toInt();
         if (sc != null) _storyImageCount = sc;
-        _smartSave();
         if (n != _adsHidden) setState(() => _adsHidden = n);
       } else if (m['t'] == 'autoscroll') {
         final active = m['active'] as bool? ?? false;
@@ -774,14 +745,6 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (uri.scheme == 'about') return NavigationDecision.navigate;
     // intent://, market://, javascript: ... open other apps or run code.
     if (uri.scheme != 'http' && uri.scheme != 'https') return NavigationDecision.prevent;
-    if (isAdHost(uri.host)) return NavigationDecision.prevent;
-    if (widget.searchMode && !_searchLocked && !_allowedSites.contains(_siteOf(uri.host))) {
-      _searchLocked = true;
-      _allowedSites
-        ..clear()
-        ..add(_siteOf(uri.host));
-      return NavigationDecision.navigate;
-    }
     if (_allowedSites.isEmpty || _allowedSites.contains(_siteOf(uri.host))) {
       return NavigationDecision.navigate;
     }
@@ -807,6 +770,15 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       _browserActive.state = true;
     });
     ref.read(readingNotificationServiceProvider).init();
+
+    // Opening the tab can't be blocked, but tell the reader right away when
+    // today's chapter/time limit is already used up.
+    Future(() async {
+      try {
+        final d = await ref.read(readingServiceProvider).todayDecision(story: _activeStory);
+        if (mounted && d.atLimit) setState(() => _toast = d.stopReason);
+      } catch (_) {}
+    });
 
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       _seconds++;
@@ -961,7 +933,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     }
   }
 
-  Future<Story> _saveStoryChapter({
+  Future<({Story story, String? message})> _saveStoryChapter({
     required UrlImportResult result,
     required int chapter,
     required String url,
@@ -976,16 +948,33 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
           status: targetStatus,
         );
     // Library, Reading, Home and Notion show lastReadChapter first, so set it too.
-    final updated = applied.copyWith(
+    var updated = applied.copyWith(
       lastReadChapter: chapter,
       lastReadAt: DateTime.now(),
     );
-    await ref.read(libraryControllerProvider.notifier).save(updated);
+    String? message;
+    try {
+      // Same path as the manual "Đã đọc" button, so history, today's chapter
+      // count, streak/stats and the daily limit all see chapters read here.
+      // The browser can't stop you reading, so over the limit it only warns.
+      final r = await ref.read(readingServiceProvider).confirmChapterRead(
+            story: applied,
+            chapter: chapter,
+            source: 'webview',
+            url: url,
+            enforceLimit: false,
+          );
+      updated = r.story ?? updated;
+      message = r.message;
+    } catch (_) {
+      // Counting failed: still keep the reading position.
+      await ref.read(libraryControllerProvider.notifier).save(updated);
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('$_resumePrefix${updated.id}', url);
     } catch (_) {}
-    return updated;
+    return (story: updated, message: message);
   }
 
   Future<void> _applyChapter(int chapter, {required bool silent}) async {
@@ -1006,16 +995,18 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         storyImageCount: _storyImageCount,
         threshold: _autoApplyThreshold,
       );
-      final updated = await _saveStoryChapter(
+      final saved = await _saveStoryChapter(
         result: resolved.result,
         chapter: chapter,
         url: url,
       );
       if (!mounted) return;
       setState(() {
-        _activeStory = updated;
+        _activeStory = saved.story;
         _pendingChapter = null;
-        _toast = 'Đã lưu chapter $chapter.';
+        _toast = saved.message == null
+            ? 'Đã lưu chapter $chapter.'
+            : 'Đã lưu chapter $chapter. ${saved.message}';
       });
     } catch (e) {
       if (mounted) {
@@ -1063,14 +1054,14 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
 
       if (chapter != null && resolved.isReliable) {
         if (chapter != alreadyAt || url != _activeStory.sourceUrl) {
-          final updated = await _saveStoryChapter(
+          final saved = await _saveStoryChapter(
             result: resolved.result,
             chapter: chapter,
             url: url,
           );
           if (mounted) {
-            _activeStory = updated;
-            ref.read(activeStoryIdProvider.notifier).state = updated.id;
+            _activeStory = saved.story;
+            ref.read(activeStoryIdProvider.notifier).state = saved.story.id;
           }
         }
       } else if (url != _activeStory.sourceUrl &&
@@ -1085,21 +1076,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     }
   }
 
-    Future<void> _handleExit() async {
-      if (_exiting) return;
-      _exiting = true;
-      await _syncChapterOnExit();
-      final onExitUrl = widget.onExitUrl;
-      if (onExitUrl != null) {
-        var url = _currentUrl;
-        try {
-          final live = await _controller.currentUrl().timeout(const Duration(milliseconds: 400));
-          if (live != null && live.isNotEmpty) url = live;
-        } catch (_) {}
-        if (url != null && url.isNotEmpty && url != 'about:blank') await onExitUrl(url);
-      }
-      if (mounted) Navigator.of(context).pop();
-    }
+  Future<void> _handleExit() async {
+    if (_exiting) return;
+    _exiting = true;
+    await _syncChapterOnExit();
+    if (mounted) Navigator.of(context).pop();
+  }
 
   Widget _navBubbles() {
     final prev = _prevUrl;

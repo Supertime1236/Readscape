@@ -21,6 +21,7 @@ import '../theme.dart';
 import '../widgets/icon_chip.dart';
 
 import 'smart_offline_section.dart';
+import 'google_backup_tile.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -276,6 +277,7 @@ class SettingsScreen extends ConsumerWidget {
                 ),
               ),
               const Divider(),
+              const GoogleBackupTile(),
               ListTile(
                 leading: const IconChip(icon: Icons.backup_outlined, color: Brand.sky),
                 title: const Text('Sao lưu toàn bộ dữ liệu'),

@@ -14,3 +14,5 @@ apps/chrome-extension/dist/
 !*.env.example
 .DS_Store
 Thumbs.db
+android/keystore/
+android/key.properties

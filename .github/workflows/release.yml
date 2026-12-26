@@ -73,9 +73,16 @@ jobs:
             "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" "$PWD/android/release.keystore" \
             > android/key.properties
 
-      # Build version from tag
+      # Build version from tag. READSCAPE_AI_TOKEN = secret APP_TOKEN của Worker;
+      # thiếu secret này thì bản build không có AI dựng sẵn (dùng AI trên máy / key riêng).
       - name: Build APK
-        run: flutter build apk --release --build-name="${GITHUB_REF_NAME#v}" --build-number="$(date +%s)"
+        env:
+          READSCAPE_AI_TOKEN: ${{ secrets.READSCAPE_AI_TOKEN }}
+        run: >
+          flutter build apk --release
+          --build-name="${GITHUB_REF_NAME#v}"
+          --build-number="$(date +%s)"
+          --dart-define=READSCAPE_AI_TOKEN="$READSCAPE_AI_TOKEN"
 
       - name: Name the file
         run: cp build/app/outputs/flutter-apk/app-release.apk "readscape-${GITHUB_REF_NAME}.apk"
