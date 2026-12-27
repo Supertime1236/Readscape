@@ -45,13 +45,13 @@ class GlowNavBar extends StatelessWidget {
         child: ClipRRect(
           borderRadius: corner,
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
             child: Material(
-              color: (dark ? scheme.surfaceContainerHigh : Colors.white).withValues(alpha: 0.6),
+              color: (dark ? scheme.surfaceContainerHigh : Colors.white).withValues(alpha: 0.42),
               shape: RoundedRectangleBorder(
                 borderRadius: corner,
                 side: BorderSide(
-                  color: Colors.white.withValues(alpha: dark ? 0.18 : 0.9),
+                  color: Colors.white.withValues(alpha: dark ? 0.3 : 0.95),
                 ),
               ),
               child: SizedBox(

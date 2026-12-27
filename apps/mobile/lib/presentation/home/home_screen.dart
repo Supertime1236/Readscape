@@ -198,7 +198,7 @@ class _Glow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strength = Theme.of(context).brightness == Brightness.dark ? 0.38 : 0.24;
+    final strength = Theme.of(context).brightness == Brightness.dark ? 0.55 : 0.38;
     Widget blob(Alignment at, Color color, double size) => Align(
           alignment: at,
           child: Container(
@@ -261,7 +261,7 @@ class _Glass extends StatefulWidget {
     this.onTap,
     this.padding = 14,
     this.radius = 20,
-    this.fill = 0.55,
+    this.fill = 0.4,
     this.strong = false,
   });
   final Widget child;
@@ -303,19 +303,34 @@ class _GlassState extends State<_Glass> {
         borderRadius: corner,
         // .grouped: các thẻ dùng chung một lần lấy nền, cuộn đỡ tốn hơn.
         child: BackdropFilter.grouped(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
           child: Material(
             color: p.surface.withValues(alpha: widget.fill),
             shape: RoundedRectangleBorder(
               borderRadius: corner,
               side: BorderSide(
-                color: Colors.white.withValues(alpha: dark ? (widget.strong ? 0.24 : 0.12) : 0.9),
+                color: Colors.white.withValues(alpha: dark ? (widget.strong ? 0.38 : 0.24) : 0.95),
               ),
             ),
             child: InkWell(
               onTap: widget.onTap,
               customBorder: RoundedRectangleBorder(borderRadius: corner),
-              child: Padding(padding: EdgeInsets.all(widget.padding), child: widget.child),
+              // Vệt sáng chéo từ góc trên trái, cho cảm giác mặt kính.
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Colors.white.withValues(alpha: dark ? 0.12 : 0.45),
+                      Colors.white.withValues(alpha: 0),
+                      Colors.white.withValues(alpha: dark ? 0.04 : 0.12),
+                    ],
+                    stops: const [0, 0.55, 1],
+                  ),
+                ),
+                child: Padding(padding: EdgeInsets.all(widget.padding), child: widget.child),
+              ),
             ),
           ),
         ),
@@ -383,7 +398,7 @@ class _LatestRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: _Glass(
         padding: 8,
-        fill: 0.5,
+        fill: 0.36,
         onTap: () => launchUrl(Uri.parse(item.url), mode: LaunchMode.externalApplication),
         child: Row(
           children: [
@@ -516,7 +531,7 @@ class _SmallSeries extends StatelessWidget {
         child: _Glass(
           padding: 6,
           radius: 16,
-          fill: 0.4,
+          fill: 0.3,
           onTap: _openSeries(item),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -581,7 +596,7 @@ class _ContinueCard extends ConsumerWidget {
     return _Glass(
       strong: true,
       radius: 22,
-      fill: 0.62,
+      fill: 0.46,
       onTap: onOpen,
       child: LayoutBuilder(
         builder: (context, box) {
@@ -693,7 +708,7 @@ class _StoryRow extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: _Glass(
         padding: 8,
-        fill: stale ? 0.35 : 0.5,
+        fill: stale ? 0.24 : 0.36,
         onTap: onTap,
         child: Row(
           children: [
