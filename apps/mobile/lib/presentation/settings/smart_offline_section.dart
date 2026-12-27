@@ -18,7 +18,10 @@ String formatBytes(int b) {
 
 /// Mục "Smart Offline Download" trong Cài đặt.
 class SmartOfflineSection extends ConsumerWidget {
-  const SmartOfflineSection({super.key});
+  const SmartOfflineSection({super.key, this.embedded = false});
+
+  /// Nằm trong thẻ của Settings: không vẽ thẻ và tiêu đề riêng.
+  final bool embedded;
 
   static const _limitsMb = [500, 1024, 2048, 5120];
 
@@ -31,13 +34,13 @@ class SmartOfflineSection extends ConsumerWidget {
     final limitMb = s.limitBytes ~/ (1024 * 1024);
     final isCustom = !_limitsMb.contains(limitMb);
 
-    return Card(
-      child: Padding(
+    final body = Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ListTile(
+            if (!embedded)
+              ListTile(
               leading: const IconChip(icon: Icons.download_for_offline_outlined, color: Brand.sky),
               title: const Text('Smart Offline Download'),
               subtitle: const Text('Tự lưu chương đang đọc và các chương sắp đọc để đọc không cần mạng.'),
@@ -173,8 +176,8 @@ class SmartOfflineSection extends ConsumerWidget {
             ),
           ],
         ),
-      ),
     );
+    return embedded ? body : Card(child: body);
   }
 
   static Future<int?> _askCustom(BuildContext context, int current) async {
