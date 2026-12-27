@@ -80,6 +80,22 @@ class ReadingNotificationService {
     );
   }
 
+  Future<void> showNewChapter({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    await init();
+    await _plugin.show(
+      id,
+      title,
+      body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails('new_chapter', 'Chap mới', icon: '@mipmap/ic_launcher'),
+      ),
+    );
+  }
+
   Future<void> cancel() async {
     await _plugin.cancel(_notificationId);
   }

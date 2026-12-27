@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../application/cover_providers.dart';
+import '../../application/latest_chapters_provider.dart';
 import '../../application/new_series_provider.dart';
 import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
@@ -14,6 +15,7 @@ import '../../domain/models/story.dart';
 import '../../domain/services/daily_limit_service.dart';
 import '../library/story_detail_screen.dart';
 import '../reading/open_reading_tab.dart';
+import '../theme.dart';
 import '../widgets/cover_art.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -52,6 +54,8 @@ class HomeScreen extends ConsumerWidget {
     final loading = ref.watch(storiesProvider).isLoading && stories.isEmpty;
     final now = DateTime.now();
     final series = ref.watch(newSeriesProvider).valueOrNull ?? const <NewSeries>[];
+    final latest =
+        ref.watch(latestChaptersProvider).valueOrNull ?? const <LatestChapter>[];
     const days = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật'];
 
     void openStory(Story s) => Navigator.of(context).push(
@@ -66,13 +70,29 @@ class HomeScreen extends ConsumerWidget {
           colors: [Color.alphaBlend(p.accent.withValues(alpha: 0.12), p.page), p.page],
         ),
       ),
-      child: DefaultTextStyle.merge(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.6, end: 1),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 1800),
+              curve: Curves.easeOutCubic,
+              child: const _Glow(),
+              builder: (_, v, child) => Transform.scale(scale: v, child: child),
+            ),
+          ),
+          DefaultTextStyle.merge(
         style: TextStyle(color: p.text),
-        child: SafeArea(
+        child: BackdropGroup(
+          child: SafeArea(
           bottom: false,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-            children: [
+            // Chừa chỗ cho thanh điều hướng kính nằm đè lên đáy trang.
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 24 + MediaQuery.paddingOf(context).bottom),
+            children: _revealed([
               Row(
                 children: [
                   CircleAvatar(
@@ -100,7 +120,7 @@ class HomeScreen extends ConsumerWidget {
                 if (series.length > 1) ...[
                   const SizedBox(height: 10),
                   SizedBox(
-                    height: 132 + MediaQuery.textScalerOf(context).scale(36),
+                    height: 144 + MediaQuery.textScalerOf(context).scale(36),
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: series.length - 1,
@@ -110,9 +130,15 @@ class HomeScreen extends ConsumerWidget {
                   ),
                 ],
               ],
+              if (latest.isNotEmpty) ...[
+                const _Title('Vừa ra chap mới'),
+                for (final c in latest.take(6)) _LatestRow(c),
+                Text('Nguồn: MangaDex (giờ đăng bản dịch)',
+                    style: TextStyle(fontSize: 12, color: p.muted)),
+              ],
               const _Title('Tiếp tục đọc'),
               if (loading)
-                const _Skeleton(height: 260)
+                const _Skeleton(height: 158)
               else if (continueStory == null)
                 const _Glass(child: Text('Chưa có truyện đang đọc. Thêm từ Thư viện.'))
               else
@@ -155,9 +181,46 @@ class HomeScreen extends ConsumerWidget {
                 for (final s in stale.take(5))
                   _StoryRow(s, stale: true, onTap: () => openStory(s)),
               ],
-            ],
+            ]),
           ),
         ),
+        ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Vài đốm sáng mờ phía sau, để lớp kính có thứ mà làm nhoè.
+class _Glow extends StatelessWidget {
+  const _Glow();
+
+  @override
+  Widget build(BuildContext context) {
+    final strength = Theme.of(context).brightness == Brightness.dark ? 0.38 : 0.24;
+    Widget blob(Alignment at, Color color, double size) => Align(
+          alignment: at,
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                colors: [color.withValues(alpha: strength), color.withValues(alpha: 0)],
+              ),
+            ),
+          ),
+        );
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          blob(const Alignment(1.6, -0.9), Brand.violet, 420),
+          blob(const Alignment(-1.8, -0.1), Brand.sky, 360),
+          blob(const Alignment(1.5, 0.6), Brand.magenta, 340),
+          blob(const Alignment(-1.4, 1.1), Brand.violet, 380),
+        ],
       ),
     );
   }
@@ -192,31 +255,162 @@ class _Title extends StatelessWidget {
       );
 }
 
-class _Glass extends StatelessWidget {
-  const _Glass({required this.child, this.onTap, this.padding = 14, this.blur = false});
+class _Glass extends StatefulWidget {
+  const _Glass({
+    required this.child,
+    this.onTap,
+    this.padding = 14,
+    this.radius = 20,
+    this.fill = 0.55,
+    this.strong = false,
+  });
   final Widget child;
   final VoidCallback? onTap;
-  final double padding;
-  final bool blur;
+  final double padding, radius, fill;
+  final bool strong;
+
+  @override
+  State<_Glass> createState() => _GlassState();
+}
+
+class _GlassState extends State<_Glass> {
+  bool _down = false;
+
+  /// Thẻ lún nhẹ khi chạm.
+  void _press(bool down) {
+    if (widget.onTap != null && down != _down) setState(() => _down = down);
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = _Palette.of(context);
-    final radius = BorderRadius.circular(18);
-    Widget body = Material(
-      color: p.surface.withValues(alpha: 0.82),
-      shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: p.border)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, child: Padding(padding: EdgeInsets.all(padding), child: child)),
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final corner = BorderRadius.circular(widget.radius);
+    final card = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: corner,
+        boxShadow: [
+          BoxShadow(
+            color: (widget.strong ? p.accent : Colors.black).withValues(alpha: widget.strong ? 0.25 : 0.1),
+            blurRadius: widget.strong ? 22 : 12,
+            offset: const Offset(0, 6),
+            // Chỉ đổ bóng bên ngoài, không làm đục mặt kính.
+            blurStyle: BlurStyle.outer,
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: corner,
+        // .grouped: các thẻ dùng chung một lần lấy nền, cuộn đỡ tốn hơn.
+        child: BackdropFilter.grouped(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Material(
+            color: p.surface.withValues(alpha: widget.fill),
+            shape: RoundedRectangleBorder(
+              borderRadius: corner,
+              side: BorderSide(
+                color: Colors.white.withValues(alpha: dark ? (widget.strong ? 0.24 : 0.12) : 0.9),
+              ),
+            ),
+            child: InkWell(
+              onTap: widget.onTap,
+              customBorder: RoundedRectangleBorder(borderRadius: corner),
+              child: Padding(padding: EdgeInsets.all(widget.padding), child: widget.child),
+            ),
+          ),
+        ),
+      ),
     );
-    // Chỉ làm mờ ở hai thẻ lớn để danh sách cuộn vẫn mượt.
-    if (blur) {
-      body = ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12), child: body),
-      );
-    }
-    return body;
+    return Listener(
+      onPointerDown: (_) => _press(true),
+      onPointerUp: (_) => _press(false),
+      onPointerCancel: (_) => _press(false),
+      child: AnimatedScale(
+        scale: _down ? 0.97 : 1,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        child: card,
+      ),
+    );
+  }
+}
+
+/// Bọc từng mục để chúng lần lượt trượt lên khi mở Home.
+List<Widget> _revealed(List<Widget> items) =>
+    [for (final (i, w) in items.indexed) _Reveal(order: i, child: w)];
+
+class _Reveal extends StatefulWidget {
+  const _Reveal({required this.order, required this.child});
+  final int order;
+  final Widget child;
+
+  @override
+  State<_Reveal> createState() => _RevealState();
+}
+
+class _RevealState extends State<_Reveal> with AutomaticKeepAliveClientMixin {
+  // Giữ lại để cuộn đi cuộn lại không chạy hiệu ứng lần nữa.
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
+    final wait = widget.order.clamp(0, 8) * 70;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: wait + 480),
+      curve: Interval(wait / (wait + 480), 1, curve: Curves.easeOutBack),
+      child: widget.child,
+      // Không dùng mờ dần: Opacity làm lớp kính chớp lên khi hiện xong.
+      builder: (_, t, child) => Transform.translate(
+        offset: Offset(0, 36 * (1 - t)),
+        child: Transform.scale(scale: 0.94 + 0.06 * t, child: child),
+      ),
+    );
+  }
+}
+
+class _LatestRow extends StatelessWidget {
+  const _LatestRow(this.item);
+  final LatestChapter item;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: _Glass(
+        padding: 8,
+        fill: 0.5,
+        onTap: () => launchUrl(Uri.parse(item.url), mode: LaunchMode.externalApplication),
+        child: Row(
+          children: [
+            _Cover(url: item.imageUrl, seed: item.title, width: 44, height: 62, radius: 10),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  Text(
+                    '${item.chapter == null ? 'Oneshot' : 'Chap ${item.chapter}'} · ${item.language}',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accent),
+                  ),
+                  Text(DateFormat('dd/MM/yyyy HH:mm').format(item.time),
+                      style: TextStyle(fontSize: 12, color: p.muted)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, size: 20, color: p.muted),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -275,7 +469,6 @@ class _Featured extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: _Glass(
-          blur: true,
           padding: 0,
           onTap: _openSeries(item),
           child: Column(
@@ -319,8 +512,11 @@ class _SmallSeries extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: 88,
-        child: InkWell(
+        width: 100,
+        child: _Glass(
+          padding: 6,
+          radius: 16,
+          fill: 0.4,
           onTap: _openSeries(item),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -352,13 +548,20 @@ class _Bar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = _Palette.of(context);
-    return LinearProgressIndicator(
-      value: value,
-      minHeight: 6,
-      color: p.accent,
-      backgroundColor: p.track,
-      borderRadius: BorderRadius.circular(99),
-      semanticsLabel: 'Tiến độ đọc',
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: value),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 900),
+      curve: Curves.easeOutCubic,
+      builder: (_, v, _) => LinearProgressIndicator(
+        value: v,
+        minHeight: 6,
+        color: p.accent,
+        backgroundColor: p.track,
+        borderRadius: BorderRadius.circular(99),
+        semanticsLabel: 'Tiến độ đọc',
+      ),
     );
   }
 }
@@ -373,53 +576,80 @@ class _ContinueCard extends ConsumerWidget {
     final p = _Palette.of(context);
     final chapter = story.lastReadChapter ?? story.currentChapter;
     final progress = _progress(story);
+    final cover = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 20;
     return _Glass(
-      blur: true,
+      strong: true,
+      radius: 22,
+      fill: 0.62,
       onTap: onOpen,
-      child: Column(
-        children: [
-          _Cover(
-            url: ref.watch(storyCoverProvider(story.coverKey)).valueOrNull,
-            seed: story.title,
-            width: 104,
-            height: 146,
-          ),
-          const SizedBox(height: 10),
-          Text(story.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          Text(
-            'Chapter ${chapter ?? '—'}${chapter != null ? ' → tiếp theo ${chapter + 1}' : ''}',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: p.muted),
-          ),
-          if (progress != null) ...[
-            const SizedBox(height: 8),
-            _Bar(progress),
-            Text('${(progress * 100).round()}%', style: TextStyle(fontSize: 12, color: p.muted)),
-          ],
-          const SizedBox(height: 10),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(colors: [p.accent2, p.accent]),
-              borderRadius: BorderRadius.circular(15),
-            ),
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.transparent,
-                shadowColor: Colors.transparent,
-                foregroundColor:
-                    Theme.of(context).brightness == Brightness.dark ? p.page : Colors.white,
-                minimumSize: const Size(180, 48),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // Màn hẹp hoặc chữ lớn: thu nhỏ bìa để chữ và nút đủ chỗ.
+          final compact = largeText || box.maxWidth < 280;
+          return Row(
+            children: [
+              _Cover(
+                url: cover,
+                seed: story.title,
+                width: compact ? 72 : 90,
+                height: compact ? 104 : 130,
+                radius: 12,
               ),
-              onPressed: onRead,
-              child: const Text('Đọc tiếp'),
-            ),
-          ),
-        ],
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(story.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 16, height: 1.2, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text(
+                      chapter == null ? 'Chapter —' : 'Chapter $chapter → ${chapter + 1}',
+                      style: TextStyle(fontSize: 13, color: p.muted),
+                    ),
+                    if (progress != null) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(child: _Bar(progress)),
+                          const SizedBox(width: 8),
+                          Text('${(progress * 100).round()}%',
+                              style: TextStyle(fontSize: 12, color: p.muted)),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(colors: [p.accent2, p.accent]),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          shadowColor: Colors.transparent,
+                          foregroundColor: Theme.of(context).brightness == Brightness.dark
+                              ? p.page
+                              : Colors.white,
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          shape:
+                              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        onPressed: onRead,
+                        child: const Text('Đọc tiếp'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -463,6 +693,7 @@ class _StoryRow extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: _Glass(
         padding: 8,
+        fill: stale ? 0.35 : 0.5,
         onTap: onTap,
         child: Row(
           children: [

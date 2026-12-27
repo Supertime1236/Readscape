@@ -4,7 +4,10 @@ import 'ad_filter.dart';
 
 final _imgTag = RegExp(r'<img\b[^>]*>', caseSensitive: false, dotAll: true);
 final _attr = RegExp(r'''([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')''');
-const _srcAttrs = ['data-src', 'data-original', 'data-lazy-src', 'data-url', 'src'];
+const _srcAttrs = [
+  'data-src', 'data-original', 'data-lazy-src', 'data-lazyload', 'data-cfsrc', //
+  'data-aload', 'data-echo', 'data-url', 'src',
+];
 const _skipWords = ['logo', 'icon', 'avatar', 'banner', 'sprite', 'emoji', 'button', 'placeholder', 'loading', 'spinner'];
 final _imageExt = RegExp(r'\.(jpe?g|png|webp|avif)(\?|#|$)', caseSensitive: false);
 
@@ -38,7 +41,8 @@ List<String> extractImageUrls(String html, String baseUrl, {int minPages = 3}) {
     if (isAdHostName(resolved.host)) continue;
     if (seen.add(s)) out.add(s);
   }
-  return out.length >= minPages ? out : const [];
+  final pages = _storyOnly(out);
+  return pages.length >= minPages ? pages : const [];
 }
 
 /// Kết quả `runJavaScriptReturningResult` trên Android là chuỗi JSON bị bọc thêm một lớp, trên iOS thì không.
@@ -53,3 +57,29 @@ List<String> smartParseJsUrlList(Object? raw) {
 }
 
 dynamic _decode(String s) => jsonDecode(s);
+
+/// Trang truyện thường nằm chung thư mục; ảnh quảng cáo, bìa gợi ý nằm chỗ khác.
+List<String> _storyOnly(List<String> urls) {
+  String dir(String u) {
+    final path = u.split('?').first;
+    return path.substring(0, path.lastIndexOf('/') + 1);
+  }
+
+  final count = <String, int>{};
+  for (final u in urls) {
+    count[dir(u)] = (count[dir(u)] ?? 0) + 1;
+  }
+  if (count.isEmpty) return urls;
+  final top = count.entries.reduce((a, b) => b.value > a.value ? b : a);
+  // Không có thư mục nào áp đảo thì giữ nguyên, tránh cắt mất trang.
+  if (top.value < 3 || top.value < urls.length * 0.4) return urls;
+  final first = urls.indexWhere((u) => dir(u) == top.key);
+  final last = urls.lastIndexWhere((u) => dir(u) == top.key);
+  final host = Uri.parse(urls[first]).host;
+  return [
+    for (var i = 0; i < urls.length; i++)
+      if (count[dir(urls[i])]! >= 3 && count[dir(urls[i])]! >= top.value * 0.3 ||
+          i > first && i < last && Uri.parse(urls[i]).host == host)
+        urls[i],
+  ];
+}

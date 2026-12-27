@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
-/// Màn chào có logo động. App bên dưới vẫn khởi động ngay phía sau,
-/// màn chào chỉ che đến hết hoạt ảnh (khoảng 1,8 giây) rồi mờ dần.
+/// Màn chào động. App bên dưới vẫn khởi động ngay phía sau; chạm để bỏ qua.
 class SplashGate extends StatefulWidget {
   const SplashGate({super.key, required this.child});
 
@@ -18,7 +17,7 @@ class SplashGate extends StatefulWidget {
 class _SplashGateState extends State<SplashGate> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1800),
+    duration: const Duration(milliseconds: 2800),
   );
   bool _started = false;
   bool _gone = false;
@@ -44,149 +43,250 @@ class _SplashGateState extends State<SplashGate> with SingleTickerProviderStateM
     super.dispose();
   }
 
+  /// Chạm: nhảy tới đoạn mở màn.
+  void _skip() {
+    if (_c.value < 0.82) _c.forward(from: 0.82);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Stack(
       fit: StackFit.expand,
       children: [
         widget.child,
-        if (!_gone) IgnorePointer(child: _Splash(animation: _c)),
+        if (!_gone)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _skip,
+            child: AnimatedBuilder(animation: _c, builder: (_, _) => _Splash(t: _c.value)),
+          ),
       ],
     );
   }
 }
+
+double _seg(double t, double a, double b, [Curve curve = Curves.linear]) =>
+    curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
 
 class _Splash extends StatelessWidget {
-  const _Splash({required this.animation});
+  const _Splash({required this.t});
 
-  final Animation<double> animation;
-
-  static double _seg(double t, double a, double b, [Curve curve = Curves.linear]) =>
-      curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
+  final double t;
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, _) {
-        final t = animation.value;
-        final pop = _seg(t, 0, 0.45, Curves.easeOutBack);
-        final fadeIn = _seg(t, 0, 0.25);
-        final text = _seg(t, 0.35, 0.65, Curves.easeOut);
-        final out = 1 - _seg(t, 0.85, 1, Curves.easeIn);
-        final glow = 1 + 0.08 * math.sin(t * math.pi * 4);
+    const name = 'Readscape';
+    final drop = _seg(t, 0.05, 0.4, Curves.elasticOut);
+    final shimmer = _seg(t, 0.6, 0.8, Curves.easeInOut);
+    final tag = _seg(t, 0.55, 0.72, Curves.easeOut);
+    final open = _seg(t, 0.84, 1, Curves.easeInCubic);
 
-        return Opacity(
-          opacity: out,
-          child: Material(
-            color: Brand.ink,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                const _Aurora(),
-                Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Opacity(
-                        opacity: fadeIn,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Transform.scale(
-                              scale: glow * pop,
+    // Kết thúc: một lỗ tròn mở rộng từ logo để lộ app phía sau.
+    return ClipPath(
+      clipper: _Hole(open),
+      child: Material(
+        color: Brand.ink,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(child: CustomPaint(painter: _Sky(t))),
+            Center(
+              child: Transform.scale(
+                scale: 1 + 0.5 * open,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 260,
+                      height: 220,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          // Các trang truyện xoè ra như quạt phía sau logo.
+                          for (var i = 0; i < 5; i++) _page(i),
+                          Transform.translate(
+                            offset: Offset(0, -240 * (1 - _seg(t, 0, 0.22, Curves.easeInCubic))),
+                            child: Transform.scale(
+                              scale: 0.4 + 0.6 * drop,
                               child: Container(
-                                width: 240,
-                                height: 240,
+                                width: 124,
+                                height: 124,
+                                padding: const EdgeInsets.all(22),
                                 decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: RadialGradient(
-                                    colors: [Brand.magenta.withValues(alpha: 0.5), Colors.transparent],
+                                  borderRadius: BorderRadius.circular(36),
+                                  gradient: const LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [Brand.magenta, Brand.violet],
                                   ),
-                                ),
-                              ),
-                            ),
-                            Transform.scale(
-                              scale: 0.55 + 0.45 * pop,
-                              child: Transform.rotate(
-                                angle: (1 - pop) * -0.35,
-                                child: Container(
-                                  width: 116,
-                                  height: 116,
-                                  padding: const EdgeInsets.all(20),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(34),
-                                    gradient: const LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [Brand.magenta, Brand.violet],
+                                  border: Border.all(color: Colors.white38, width: 1.5),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Brand.magenta.withValues(alpha: 0.7),
+                                      blurRadius: 30 + 22 * math.sin(t * math.pi * 5).abs(),
                                     ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Brand.magenta.withValues(alpha: 0.55),
-                                        blurRadius: 40,
-                                      ),
-                                    ],
-                                  ),
-                                  child: Image.asset('assets/images/logo.png'),
+                                  ],
                                 ),
+                                child: Image.asset('assets/images/logo.png'),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Opacity(
-                        opacity: text,
-                        child: Transform.translate(
-                          offset: Offset(0, 12 * (1 - text)),
-                          child: const Text(
-                            'Readscape',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 30,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: -0.5,
-                              decoration: TextDecoration.none,
                             ),
                           ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ShaderMask(
+                      // Vệt sáng quét ngang tên app.
+                      shaderCallback: (rect) => LinearGradient(
+                        begin: Alignment(-3 + 6 * shimmer, -0.3),
+                        end: Alignment(-2 + 6 * shimmer, 0.3),
+                        colors: const [Colors.white, Brand.sun, Colors.white],
+                      ).createShader(rect),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < name.length; i++) _letter(name[i], i),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Opacity(
+                      opacity: tag,
+                      child: Text(
+                        'Đọc tiếp câu chuyện của bạn',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 14,
+                          letterSpacing: 4 - 3 * tag,
+                          decoration: TextDecoration.none,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _page(int i) {
+    final fan = _seg(t, 0.24 + i * 0.02, 0.55 + i * 0.02, Curves.easeOutBack);
+    const colors = [Brand.sky, Brand.violet, Colors.white, Brand.magenta, Brand.sun];
+    return Opacity(
+      opacity: fan.clamp(0.0, 1.0),
+      child: Transform.rotate(
+        angle: (i - 2) * 0.34 * fan,
+        alignment: Alignment.bottomCenter,
+        child: Container(
+          width: 100,
+          height: 156,
+          decoration: BoxDecoration(
+            color: colors[i].withValues(alpha: 0.28),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: colors[i].withValues(alpha: 0.8)),
           ),
-        );
-      },
+        ),
+      ),
+    );
+  }
+
+  Widget _letter(String char, int i) {
+    final p = _seg(t, 0.32 + i * 0.025, 0.55 + i * 0.025, Curves.easeOutBack);
+    return Opacity(
+      opacity: p.clamp(0.0, 1.0),
+      child: Transform.translate(
+        offset: Offset(0, 34 * (1 - p)),
+        child: Text(
+          char,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 38,
+            fontWeight: FontWeight.w900,
+            decoration: TextDecoration.none,
+          ),
+        ),
+      ),
     );
   }
 }
 
-class _Aurora extends StatelessWidget {
-  const _Aurora();
+/// Nền: cực quang trôi, sao bay ra, vòng sóng khi logo chạm đất.
+class _Sky extends CustomPainter {
+  _Sky(this.t);
+
+  final double t;
 
   @override
-  Widget build(BuildContext context) {
-    Widget blob(Alignment a, Color c, double size) => Align(
-          alignment: a,
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(colors: [c.withValues(alpha: 0.45), Colors.transparent]),
-            ),
-          ),
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(const Offset(0, -50));
+
+    void glow(Offset at, double radius, Color color) => canvas.drawCircle(
+          at,
+          radius,
+          Paint()
+            ..shader = RadialGradient(colors: [color.withValues(alpha: 0.5), color.withValues(alpha: 0)])
+                .createShader(Rect.fromCircle(center: at, radius: radius)),
         );
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        blob(const Alignment(1.1, -1.1), Brand.magenta, 460),
-        blob(const Alignment(-1.3, 0.3), Brand.violet, 460),
-        blob(const Alignment(1.2, 1.1), Brand.sky, 380),
-      ],
+    final drift = math.sin(t * math.pi * 2) * 40;
+    glow(Offset(size.width + drift, size.height * 0.1), 280, Brand.magenta);
+    glow(Offset(-drift, size.height * 0.55), 300, Brand.violet);
+    glow(Offset(size.width * 0.8 - drift, size.height), 250, Brand.sky);
+
+    // Sao bay toả ra từ giữa. Vị trí cố định theo chỉ số, không cần Random.
+    final burst = _seg(t, 0.18, 0.9, Curves.easeOutCubic);
+    if (burst > 0) {
+      const colors = [Brand.sun, Brand.sky, Brand.magenta, Colors.white];
+      for (var i = 0; i < 70; i++) {
+        final angle = i * 2.39996; // góc vàng: rải đều
+        final far = 90 + (i * 37 % 100) / 100 * size.height * 0.5;
+        final at = center + Offset(math.cos(angle), math.sin(angle)) * (far * burst);
+        final twinkle = 0.5 + 0.5 * math.sin(t * 30 + i);
+        canvas.drawCircle(
+          at,
+          1 + (i % 4) * 0.8,
+          Paint()..color = colors[i % 4].withValues(alpha: twinkle * (1 - burst * 0.5)),
+        );
+      }
+    }
+
+    for (var k = 0; k < 3; k++) {
+      final ring = _seg(t, 0.2 + k * 0.08, 0.6 + k * 0.08, Curves.easeOut);
+      if (ring <= 0 || ring >= 1) continue;
+      canvas.drawCircle(
+        center,
+        60 + ring * size.width * 0.8,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4 * (1 - ring)
+          ..color = Colors.white.withValues(alpha: 0.6 * (1 - ring)),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Sky old) => old.t != t;
+}
+
+class _Hole extends CustomClipper<Path> {
+  _Hole(this.open);
+
+  final double open;
+
+  @override
+  Path getClip(Size size) {
+    final full = Path()..addRect(Offset.zero & size);
+    if (open <= 0) return full;
+    final radius = open * size.longestSide;
+    return Path.combine(
+      PathOperation.difference,
+      full,
+      Path()..addOval(Rect.fromCircle(center: size.center(const Offset(0, -50)), radius: radius)),
     );
   }
+
+  @override
+  bool shouldReclip(_Hole old) => old.open != open;
 }

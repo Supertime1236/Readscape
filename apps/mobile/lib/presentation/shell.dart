@@ -222,7 +222,13 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     final index = ref.watch(shellTabIndexProvider);
 
     return Scaffold(
-      body: IndexedStack(index: index, children: _pages),
+      // Nội dung chạy xuống sau thanh điều hướng để lớp kính có thứ mà làm mờ.
+      extendBody: true,
+      body: IndexedStack(
+        index: index,
+        // Home tự chừa đáy; các trang khác được đệm sẵn nên không bị che.
+        children: [_pages.first, for (final page in _pages.skip(1)) _AboveNavBar(page)],
+      ),
       floatingActionButton: Platform.isAndroid && index != 1
           ? FloatingActionButton.small(
               onPressed: _toggleOverlay,
@@ -236,4 +242,14 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
       ),
     );
   }
+}
+class _AboveNavBar extends StatelessWidget {
+  const _AboveNavBar(this.child);
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+        child: MediaQuery.removePadding(context: context, removeBottom: true, child: child),
+      );
 }
