@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'ad_hosts.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -108,6 +109,32 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   String? _toast;
   Timer? _timer;
   int _seconds = 0;
+  final _readSeconds = ValueNotifier<int>(0); // chỉ vẽ lại ô đồng hồ mỗi giây
+  bool _barHidden = false;
+  double _lastY = 0;
+  // Chốt chỗ đọc dở ngay khi mở trang, trước khi cú kéo mới ghi đè lên.
+  ({String key, Future<double?> ratio})? _savedAtOpen;
+  double? _resumeRatio; // chỗ đọc dở của trang này, nếu chưa quay lại được
+  static const _device = MethodChannel('readscape/reader');
+
+  /// Bật/tắt giữ sáng màn hình và cuộn bằng nút âm lượng.
+  void _setReading(bool on) {
+    _device.setMethodCallHandler(on
+        ? (call) async {
+            if (call.method != 'volume') return;
+            final direction = call.arguments == true ? 1 : -1;
+            _js('window.scrollBy({top: $direction * window.innerHeight * 0.8, behavior: "smooth"})');
+          }
+        : null);
+    unawaited(_device.invokeMethod<void>('setReading', on).catchError((_) {}));
+  }
+
+  /// Ẩn/hiện thanh trên cùng cả thanh trạng thái và điều hướng của Android.
+  void _setBarHidden(bool hide) {
+    _barHidden = hide;
+    SystemChrome.setEnabledSystemUIMode(
+        hide ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+  }
 
   static const _autoApplyThreshold = 0.8;
 
@@ -567,6 +594,13 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     _resumeHint = null;
     _adsHidden = 0;
     _atEnd = false;
+    if (_barHidden) _setBarHidden(false);
+    _lastY = 0;
+    _resumeRatio = null;
+    final key = _scrollKey(url);
+    if (_savedAtOpen?.key != key) {
+      _savedAtOpen = (key: key, ratio: _scrollStore.then((m) => m[key]));
+    }
     _endApplied = false;
     _scrollRatio = 0;
     _autoScrolling = false;
@@ -664,9 +698,20 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     final y = (m['y'] as num).toDouble();
     final max = (m['max'] as num).toDouble();
     final vh = (m['vh'] as num).toDouble();
+    // Lướt xuống thì giấu thanh trên, lướt ngược lên thì hiện lại.
+    // Ngưỡng 48 để việc đổi chiều cao trang không làm thanh nhấp nháy.
+    final moved = y - _lastY;
+    if (moved.abs() >= 48 || y <= 80) {
+      // y >= max: trang bị đẩy lùi do vừa vào toàn màn hình, không phải lướt lên.
+      final hide = y > 80 && (moved > 0 || y >= max - 4);
+      _lastY = y;
+      if (hide != _barHidden && mounted) setState(() => _setBarHidden(hide));
+    }
     if (max <= vh) return; // shorter than two screens: not a chapter body
     final r = (y / max).clamp(0.0, 1.0).toDouble();
     _scrollRatio = r;
+    final saved = _resumeRatio;
+    if (saved != null && (r - saved).abs() < 0.05) setState(() => _resumeRatio = null);
     final atEnd = r >= 0.9;
     if (atEnd != _atEnd) setState(() => _atEnd = atEnd);
     _rememberScroll(m['url'] as String, r);
@@ -771,8 +816,13 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       _js('window.__blr&&window.__blr.restore($forced)');
       return;
     }
-    final ratio = (await _scrollStore)[_scrollKey(url)];
+    final opened = _savedAtOpen;
+    final ratio = opened != null && opened.key == _scrollKey(url)
+        ? await opened.ratio
+        : (await _scrollStore)[_scrollKey(url)];
     if (ratio == null || !mounted || _currentUrl != url) return;
+    // Lỡ kéo nhanh thì tự cuộn sẽ dừng, còn nút này để quay lại.
+    if (ratio > 0.05) setState(() => _resumeRatio = ratio);
     _js('window.__blr&&window.__blr.restore($ratio)');
   }
 
@@ -826,8 +876,10 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       } catch (_) {}
     });
 
+    _setReading(true);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       _seconds++;
+      _readSeconds.value = _seconds;
       if (_seconds % 60 == 0) {
         ref.read(readingServiceProvider).addMinutes(1);
       }
@@ -874,6 +926,9 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _readSeconds.dispose();
+    _setReading(false);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _saveTimer?.cancel();
     _flushScroll();
     Future(() => _browserActive.state = false);
@@ -1174,20 +1229,16 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
                   child: ChoiceChip(
-                    label: Text(label, style: const TextStyle(fontSize: 11)),
+                    label: Text(label, style: const TextStyle(fontSize: 13)),
                     selected: _autoScrollSpeed == s,
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     onSelected: (_) => _setAutoScrollSpeed(s),
                   ),
                 ),
               IconButton(
                 tooltip: 'Dừng cuộn',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: EdgeInsets.zero,
-                icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                icon: const Icon(Icons.stop_circle_outlined, size: 26),
                 onPressed: _toggleAutoScroll,
               ),
             ],
@@ -1210,8 +1261,13 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       },
       child: Scaffold(
       // Slim bar: more room for the page.
-      appBar: AppBar(
-        toolbarHeight: 40,
+      appBar: PreferredSize(
+        preferredSize: Size.fromHeight(_barHidden ? 0 : 48),
+        // Khi giấu vẫn chừa dải màu dưới thanh trạng thái để trang không chui vào đó.
+        child: _barHidden
+            ? ColoredBox(color: scheme.surface, child: const SizedBox.expand())
+            : AppBar(
+        toolbarHeight: 48,
         leadingWidth: 44,
         titleSpacing: 0,
         title: Column(
@@ -1235,68 +1291,59 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Tải chap này để đọc ngoại tuyến',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.download_for_offline_outlined, size: 19),
-            onPressed: _downloadChapter,
-          ),
-          IconButton(
             tooltip: _cleanReader ? 'Thoát chế độ chỉ xem ảnh' : 'Chỉ xem ảnh truyện',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
             icon: Icon(
               _cleanReader ? Icons.photo_library : Icons.photo_library_outlined,
-              size: 19,
+              size: 23,
               color: _cleanReader ? scheme.primary : null,
             ),
             onPressed: _toggleCleanReader,
           ),
           IconButton(
             tooltip: _autoScrolling ? 'Dừng tự động cuộn' : 'Tự động cuộn',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
             icon: Icon(
               _autoScrolling ? Icons.pause_circle_filled : Icons.swap_vert_circle_outlined,
-              size: 19,
+              size: 23,
               color: _autoScrolling ? scheme.primary : null,
             ),
             onPressed: _toggleAutoScroll,
           ),
           IconButton(
             tooltip: 'Lưu cảnh đang xem',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.bookmark_add_outlined, size: 19),
+            icon: Icon(
+              Icons.bookmark_add_outlined,
+              size: 23,
+            ),
             onPressed: _saveBookmark,
           ),
-          IconButton(
-            tooltip: 'Quảng cáo & trang bị chặn',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
+          // Nút ít dùng gom vào menu, có chữ để khỏi phải đoán biểu tượng.
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'Thêm',
             icon: Badge(
               isLabelVisible: _blocked.isNotEmpty,
               label: Text('${_blocked.length}'),
-              child: const Icon(Icons.shield_outlined, size: 19),
+              child: const Icon(Icons.more_vert, size: 23),
             ),
-            onPressed: _showBlocked,
-          ),
-          IconButton(
-            tooltip: 'Mở bằng Chrome ngoài',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.open_in_browser, size: 19),
-            onPressed: _currentUrl == null
-                ? null
-                : () => launchUrl(Uri.parse(_currentUrl!), mode: LaunchMode.externalApplication),
+            onSelected: (action) => action(),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: () => _downloadChapter(),
+                child: const Text('Tải chap để đọc ngoại tuyến'),
+              ),
+              PopupMenuItem(
+                value: () => _showBlocked(),
+                child: Text('Quảng cáo & trang bị chặn (${_blocked.length})'),
+              ),
+              PopupMenuItem(
+                enabled: _currentUrl != null,
+                value: () => launchUrl(Uri.parse(_currentUrl!),
+                    mode: LaunchMode.externalApplication),
+                child: const Text('Mở bằng Chrome'),
+              ),
+            ],
           ),
         ],
+      ),
       ),
       body: Column(
         children: [
@@ -1393,8 +1440,50 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
                     ),
                   ),
                 ),
+                // Thời gian đã đọc trong phiên này.
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: IgnorePointer(
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _readSeconds,
+                      builder: (_, total, _) => DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          child: Text(
+                            '⏱ ${(total ~/ 60).toString().padLeft(2, '0')}:'
+                            '${(total % 60).toString().padLeft(2, '0')}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (_resumeRatio != null)
+                  Positioned(
+                    top: 44,
+                    right: 8,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () {
+                        _js('window.__blr&&window.__blr.resume($_resumeRatio)');
+                        setState(() => _resumeRatio = null);
+                      },
+                      icon: const Icon(Icons.history),
+                      label: Text('Về chỗ đọc dở ${(_resumeRatio! * 100).round()}%'),
+                    ),
+                  ),
                 if (_autoScrolling)
-                  Positioned(left: 12, right: 12, bottom: 60, child: _autoScrollBar()),
+                  Positioned(left: 12, right: 12, bottom: 72, child: _autoScrollBar()),
                 Positioned(left: 12, right: 12, bottom: 12, child: _navBubbles()),
               ],
             ),
@@ -1428,8 +1517,8 @@ class _NavBubble extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final fg = highlighted ? scheme.onPrimary : scheme.onSurface;
     final parts = <Widget>[
-      Icon(icon, size: 18, color: fg),
-      Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
+      Icon(icon, size: 22, color: fg),
+      Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: fg)),
     ];
     return Material(
       color: highlighted ? scheme.primary : scheme.surfaceContainerHighest.withValues(alpha: 0.85),
@@ -1439,7 +1528,7 @@ class _NavBubble extends StatelessWidget {
         customBorder: const StadiumBorder(),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: iconAfter ? parts.reversed.toList() : parts,

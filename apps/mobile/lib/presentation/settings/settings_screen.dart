@@ -306,19 +306,35 @@ class SettingsScreen extends ConsumerWidget {
                 onTap: () => _checkUpdate(context),
               ),
               ListTile(
-                title: const Text('Delete reading history'),
+                leading: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error),
+                title: const Text('Xoá lịch sử đọc'),
+                subtitle: const Text('Thư viện truyện vẫn giữ nguyên.'),
                 onTap: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (dialog) => AlertDialog(
+                      title: const Text('Xoá toàn bộ lịch sử đọc?'),
+                      content: const Text('Không thể hoàn tác.'),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialog, false),
+                          child: const Text('Huỷ'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(dialog, true),
+                          child: const Text('Xoá'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
                   await ref.read(historyRepositoryProvider).deleteAll();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Đã xóa lịch sử đọc (thư viện vẫn giữ).')),
+                      const SnackBar(content: Text('Đã xoá lịch sử đọc.')),
                     );
                   }
                 },
-              ),
-              const ListTile(
-                title: Text('Delete account data'),
-                subtitle: Text('Phase 4 (Firebase/Supabase). Hiện không có tài khoản đám mây.'),
               ),
               const Padding(
                 padding: EdgeInsets.all(16),

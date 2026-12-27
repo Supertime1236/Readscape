@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -19,8 +21,35 @@ class MainActivity : FlutterActivity() {
         var overlayMethodChannel: MethodChannel? = null
     }
 
+    /** Màn đọc đang mở: giữ sáng màn hình và dùng nút âm lượng để cuộn. */
+    private var reading = false
+    private var readerChannel: MethodChannel? = null
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (reading && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                readerChannel?.invokeMethod("volume", code == KeyEvent.KEYCODE_VOLUME_DOWN)
+            }
+            return true // không đổi âm lượng khi đang đọc
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        readerChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "readscape/reader")
+        readerChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "setReading") {
+                reading = call.arguments as? Boolean ?: false
+                val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                if (reading) window.addFlags(flag) else window.clearFlags(flag)
+                result.success(null)
+            } else {
+                result.notImplemented()
+            }
+        }
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         overlayMethodChannel = channel

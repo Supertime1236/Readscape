@@ -219,6 +219,7 @@ const readerPageScript = readerEarlyScript +
     return false;
   }
   function isGifImg(el) {
+    if (el.hasAttribute('data-blr-anim')) return true;
     if (hasNonGifLazySrc(el)) return false;
     var cur = (el.currentSrc || el.src || el.getAttribute('src') || '').trim();
     if (isGifUrl(cur)) return true;
@@ -237,10 +238,54 @@ const readerPageScript = readerEarlyScript +
   }
   var pageSite = site(location.host);
 
+  // WebP/APNG/GIF động không lộ qua tên file: đọc vài KB đầu của ảnh để biết.
+  // Máy chủ ảnh chặn đọc (CORS) thì bỏ qua, các luật khác vẫn áp dụng.
+  function animatedBytes(b) {
+    function at(i, t) {
+      for (var k = 0; k < t.length; k++) if (b[i + k] !== t.charCodeAt(k)) return false;
+      return true;
+    }
+    if (at(0, 'GIF8')) return true;
+    if (at(0, 'RIFF') && at(12, 'VP8X')) return (b[20] & 2) !== 0;
+    if (b[0] === 137 && at(1, 'PNG')) {
+      for (var i = 8; i < b.length - 4; i++) {
+        if (at(i, 'acTL')) return true;
+        if (at(i, 'IDAT')) return false;
+      }
+    }
+    return false;
+  }
+  var sniffed = {};
+  function sniff(img) {
+    var u = img.currentSrc || img.src;
+    if (!u || !/^https?:/i.test(u)) return;
+    if (sniffed[u] !== undefined) {
+      if (sniffed[u]) img.setAttribute('data-blr-anim', '1');
+      return;
+    }
+    sniffed[u] = false;
+    try {
+      fetch(u, { cache: 'force-cache' }).then(function (r) {
+        var reader = r.body.getReader();
+        return reader.read().then(function (part) {
+          reader.cancel();
+          if (!part.value || !animatedBytes(part.value)) return;
+          sniffed[u] = true;
+          img.setAttribute('data-blr-anim', '1');
+          lastSig = '';
+          sweepSoon();
+        });
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
   function sweep() {
     sweepT = null;
     if (runs > 150) return;
     var imgs = document.images;
+    if (!window.__blrNoAds) {
+      for (var z = 0; z < imgs.length; z++) if (imgs[z].complete && imgs[z].naturalWidth) sniff(imgs[z]);
+    }
     var loaded = 0;
     for (var q = 0; q < imgs.length; q++) if (imgs[q].complete && imgs[q].naturalWidth) loaded++;
     var story = Array.prototype.filter.call(imgs, function (i) {
@@ -294,13 +339,14 @@ const readerPageScript = readerEarlyScript +
       }
       removed++;
     }
-    var els = document.querySelectorAll('iframe, ins, img');
+    var els = document.querySelectorAll('iframe, ins, img, video, marquee, embed, object');
     for (var k = 0; k < els.length; k++) {
       var el = els[k];
       if (el.closest('[data-blr-hidden]') || holdsStory(el)) continue;
       var inRoot = root && root.contains(el);
-      if (el.tagName === 'IFRAME' || el.tagName === 'INS') {
-        if (inRoot) hide(el);
+      if (el.tagName !== 'IMG') {
+        // Chap truyện là ảnh tĩnh: khi đã thấy trang truyện thì mọi video, khung nhúng đều là rác.
+        if (inRoot || haveStory) hide(el);
         continue;
       }
       if (isGifImg(el)) {
@@ -316,6 +362,19 @@ const readerPageScript = readerEarlyScript +
       var adLink = a && (a.target === '_blank' || /\/(go|out|click|ads?|banner|promo)\b/i.test(a.getAttribute('href') || ''));
       var smallBanner = el.naturalWidth >= 250 && el.naturalHeight <= 120 && !storyHost(src);
       if ((offLink && haveStory) || (inRoot && (foreign || banner || adLink || smallBanner))) hide(el);
+    }
+    // Hộp nổi/dính có quảng cáo ở bất kỳ góc nào, kể cả cỡ nhỏ.
+    if (haveStory && document.body) {
+      var boxes = document.body.querySelectorAll('div,aside,section,a');
+      for (var f = 0; f < boxes.length; f++) {
+        var box = boxes[f];
+        var pos = getComputedStyle(box).position;
+        if ((pos !== 'fixed' && pos !== 'sticky') || holdsStory(box) || box.closest('#blr-clean-wrap')) continue;
+        var offsite = Array.prototype.some.call(
+          box.matches('a[href]') ? [box] : box.querySelectorAll('a[href]'),
+          function (x) { return x.querySelector('img') && site(hostOf(x.href)) !== pageSite; });
+        if (offsite || box.querySelector('iframe,video,[data-blr-anim],[data-blr-hidden]')) hide(box);
+      }
     }
     // Strip CSS background-image GIF banners as well.
     var bgEls = document.querySelectorAll('a[style*="gif" i],div[style*="gif" i],ins[style*="gif" i],span[style*="gif" i]');
@@ -542,18 +601,51 @@ const readerPageScript = readerEarlyScript +
   if (window.__blrClean) B.setClean(true);
   if (window.__blrAutoScroll) B.setAutoScroll(window.__blrAutoScroll);
   // Danh sách link ảnh truyện của trang hiện tại, để Smart Offline lưu đúng ảnh đang xem.
-  window.__blrStoryUrls = function () {
-    var out = [], seen = {};
-    Array.prototype.forEach.call(document.images, function (i) {
-      var u = i.currentSrc || i.src;
-      if (!u || seen[u] || !/^https?:/i.test(u) || isGifImg(i)) return;
-      if (i.naturalWidth >= 400 && i.naturalHeight >= 300 && i.naturalHeight >= i.naturalWidth * 0.3) {
-        seen[u] = 1;
-        out.push(u);
-      }
+  // Ảnh truyện nằm chung một khung và đa số chung một thư mục trên máy chủ.
+  // Lấy theo khung đó, kể cả trang chưa kịp tải (lazy), bỏ quảng cáo và ảnh gợi ý.
+  function dirOf(u) { return u.split('?')[0].replace(/[^\/]*$/, ''); }
+  function realUrl(img) {
+    var u = resolveLazyStaticUrl(img);
+    if (!u) return null;
+    try { u = new URL(u, location.href).href; } catch (e) { return null; }
+    return /^https?:/i.test(u) ? u : null;
+  }
+  function storyUrls() {
+    var seeds = Array.prototype.filter.call(document.querySelectorAll('img.blr-story'), function (i) {
+      return !i.closest('#blr-clean-wrap') && !i.hasAttribute('data-blr-hidden') && !isGifImg(i) && realUrl(i);
     });
-    return JSON.stringify(out);
-  };
+    if (!seeds.length) return [];
+    var dirs = {}, top = '';
+    seeds.forEach(function (i) {
+      var d = dirOf(realUrl(i));
+      dirs[d] = (dirs[d] || 0) + 1;
+      if (!top || dirs[d] > dirs[top]) top = d;
+    });
+    var main = seeds.filter(function (i) { return dirOf(realUrl(i)) === top; });
+    var root = main[0].parentElement;
+    main.forEach(function (i) { while (root && !root.contains(i)) root = root.parentElement; });
+    // Mới thấy 1 ảnh thì leo lên khung chứa thêm ảnh khác.
+    while (root && root !== document.body && root.querySelectorAll('img').length < 3) root = root.parentElement;
+    var hosts = {};
+    Object.keys(dirs).forEach(function (d) { if (d === top || dirs[d] >= 3) hosts[hostOf(d)] = 1; });
+    var out = [], seen = {};
+    Array.prototype.forEach.call((root || document.body).querySelectorAll('img'), function (i) {
+      if (i.closest('#blr-clean-wrap') || i.hasAttribute('data-blr-hidden') || isGifImg(i)) return;
+      var u = realUrl(i);
+      if (!u || seen[u] || !hosts[hostOf(u)]) return;
+      var a = i.closest('a[href]');
+      if (a && (site(hostOf(a.href)) !== pageSite || a.target === '_blank')) return;
+      // Ảnh khác thư mục chỉ nhận khi đã tải và đủ to như một trang truyện.
+      if (dirOf(u) !== top && !(i.naturalWidth >= 400 && i.naturalHeight >= 300)) return;
+      seen[u] = 1;
+      out.push(u);
+    });
+    return out;
+  }
+  window.__blrStoryUrls = function () { return JSON.stringify(storyUrls()); };
+  B.getImages = function () { post({ t: 'images', url: location.href, urls: storyUrls() }); };
+  // Bấm "Về chỗ đọc dở": cho phép cuộn lại dù đã chạm màn hình.
+  B.resume = function (ratio) { userMoved = false; B.restore(ratio); };
   sweep();
 })();
 ''';

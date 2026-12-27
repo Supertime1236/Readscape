@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/di/providers.dart';
 import '../domain/services/google_backup.dart';
+import '../domain/services/new_chapter_checker.dart';
 
 /// Màn chọn "Đăng nhập Google" hoặc "Khách" khi mới cài hoặc cài lại app.
 /// Đồng thời tự sao lưu lên Drive mỗi khi rời app.
@@ -38,6 +39,7 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
       WelcomeGate.active = false;
       _show = false;
     } else {
+      _checkNewChapters();
       _check();
     }
   }
@@ -51,6 +53,15 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) _autoBackup();
+    if (state == AppLifecycleState.resumed && !WelcomeGate.skipForTest) _checkNewChapters();
+  }
+
+  Future<void> _checkNewChapters() async {
+    try {
+      final stories = await ref.read(storyRepositoryProvider).getAll();
+      if (!mounted) return;
+      await NewChapterChecker.check(stories, ref.read(readingNotificationServiceProvider));
+    } catch (_) {}
   }
 
   Future<void> _autoBackup() async {

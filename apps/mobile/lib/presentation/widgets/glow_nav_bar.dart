@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
@@ -22,44 +24,87 @@ class GlowNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = scheme.brightness == Brightness.dark;
+    final still = MediaQuery.disableAnimationsOf(context);
+    final move = still ? Duration.zero : const Duration(milliseconds: 420);
+    final corner = BorderRadius.circular(26);
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(12, 0, 12, 10),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: corner,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: dark ? 0.3 : 0.1),
-              blurRadius: 18,
+              color: Colors.black.withValues(alpha: dark ? 0.35 : 0.12),
+              blurRadius: 20,
               offset: const Offset(0, 6),
+              blurStyle: BlurStyle.outer,
             ),
           ],
         ),
-        child: Material(
-          color: (dark ? scheme.surfaceContainerHigh : Colors.white).withValues(alpha: 0.9),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-            side: BorderSide(
-              color: dark ? Colors.white.withValues(alpha: 0.12) : scheme.outlineVariant,
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: SizedBox(
-            height: 72,
-            child: Row(
-              children: [
-                for (var i = 0; i < _tabs.length; i++)
-                  Expanded(
-                    child: _Item(
-                      label: _tabs[i].$1,
-                      icon: index == i ? _tabs[i].$3 : _tabs[i].$2,
-                      selected: index == i,
-                      center: i == 2,
-                      onTap: () => onSelect(i),
+        child: ClipRRect(
+          borderRadius: corner,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: Material(
+              color: (dark ? scheme.surfaceContainerHigh : Colors.white).withValues(alpha: 0.6),
+              shape: RoundedRectangleBorder(
+                borderRadius: corner,
+                side: BorderSide(
+                  color: Colors.white.withValues(alpha: dark ? 0.18 : 0.9),
+                ),
+              ),
+              child: SizedBox(
+                height: 72,
+                child: Stack(
+                  children: [
+                    // Viên kính trượt theo tab đang chọn (ẩn ở nút giữa).
+                    Positioned(
+                      top: 11,
+                      left: 0,
+                      right: 0,
+                      height: 30,
+                      child: AnimatedAlign(
+                        duration: move,
+                        curve: Curves.easeOutBack,
+                        alignment: Alignment(-1 + index * 0.5, 0),
+                        child: FractionallySizedBox(
+                          widthFactor: 0.2,
+                          child: Center(
+                            child: AnimatedOpacity(
+                              duration: move,
+                              opacity: index == 2 ? 0 : 1,
+                              child: Container(
+                                width: 48,
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(15),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-              ],
+                    Positioned.fill(
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < _tabs.length; i++)
+                            Expanded(
+                              child: _Item(
+                                label: _tabs[i].$1,
+                                icon: index == i ? _tabs[i].$3 : _tabs[i].$2,
+                                selected: index == i,
+                                center: i == 2,
+                                onTap: () => onSelect(i),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -88,8 +133,12 @@ class _Item extends StatelessWidget {
     final active = scheme.brightness == Brightness.dark ? Colors.white : scheme.primary;
     final color = selected ? active : scheme.onSurfaceVariant;
 
+    final still = MediaQuery.disableAnimationsOf(context);
+    final move = still ? Duration.zero : const Duration(milliseconds: 420);
+
     final mark = center
-        ? Container(
+        ? AnimatedContainer(
+            duration: move,
             width: 46,
             height: 46,
             decoration: BoxDecoration(
@@ -99,19 +148,31 @@ class _Item extends StatelessWidget {
                 end: Alignment.bottomRight,
                 colors: [Color(0xFFFF9A3D), Brand.magenta],
               ),
-              border: selected ? Border.all(color: active, width: 2.5) : null,
+              border: Border.all(color: selected ? active : Colors.transparent, width: 2.5),
+              boxShadow: [
+                BoxShadow(
+                  color: Brand.magenta.withValues(alpha: selected ? 0.6 : 0.25),
+                  blurRadius: selected ? 16 : 8,
+                ),
+              ],
             ),
-            child: Icon(icon, size: 24, color: Brand.ink),
+            child: AnimatedRotation(
+              duration: move,
+              curve: Curves.easeOutBack,
+              turns: selected && !still ? 1 : 0,
+              child: Icon(icon, size: 24, color: Brand.ink),
+            ),
           )
-        : AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
+        : SizedBox(
             width: 48,
             height: 30,
-            decoration: BoxDecoration(
-              color: selected ? scheme.primary.withValues(alpha: 0.16) : Colors.transparent,
-              borderRadius: BorderRadius.circular(15),
+            // Icon nảy lên khi chọn tab.
+            child: AnimatedScale(
+              duration: move,
+              curve: Curves.elasticOut,
+              scale: selected ? 1.18 : 1,
+              child: Icon(icon, size: 22, color: color),
             ),
-            child: Icon(icon, size: 22, color: color),
           );
 
     return Semantics(

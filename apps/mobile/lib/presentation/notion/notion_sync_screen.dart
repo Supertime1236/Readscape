@@ -103,7 +103,12 @@ class _NotionSyncScreenState extends ConsumerState<NotionSyncScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Đồng bộ Notion')),
-      body: ListView(
+      body: Column(
+        children: [
+          // Nút chính luôn nằm trên đầu, không phải cuộn xuống mới thấy.
+          if (hasToken && (config.databaseId ?? '').isNotEmpty) _actionBar(state, controller),
+          Expanded(
+            child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           const _NotionHero(),
@@ -257,61 +262,15 @@ class _NotionSyncScreenState extends ConsumerState<NotionSyncScreen> {
 
           const SizedBox(height: 16),
 
-          // --- Step 3: fetch ---
-          if (state.error != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                state.error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-          FilledButton.icon(
-            onPressed: state.loading ? null : controller.fetchPreview,
-            icon: state.loading
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.cloud_download),
-            label: Text(state.loading ? 'Đang tải...' : '3. Lấy danh sách từ Notion'),
-          ),
           if (state.config.lastSyncedAt != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Lần đồng bộ gần nhất: ${state.config.lastSyncedAt}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+            Text(
+              'Lần đồng bộ gần nhất: ${state.config.lastSyncedAt}',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
 
-          // --- Step 4: preview & import ---
+          // --- Danh sách xem trước (nút nhập nằm ghim ở đầu trang) ---
           if (state.drafts.isNotEmpty) ...[
             const Divider(height: 32),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '${state.drafts.length} mục '
-                  '(${state.drafts.where((d) => d.isNew).length} mới, '
-                  '${state.drafts.where((d) => !d.isNew).length} đã có)',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: () => controller.selectAll(true),
-                      child: const Text('Chọn tất cả'),
-                    ),
-                    TextButton(
-                      onPressed: () => controller.selectAll(false),
-                      child: const Text('Bỏ chọn'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
             ...state.drafts.asMap().entries.map((entry) {
               final i = entry.key;
               final d = entry.value;
@@ -331,33 +290,85 @@ class _NotionSyncScreenState extends ConsumerState<NotionSyncScreen> {
                 ),
               );
             }),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: state.importing
-                  ? null
-                  : () async {
-                      final count = await controller.importSelected();
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Đã nhập $count truyện vào thư viện.')),
-                        );
-                      }
-                    },
-              icon: state.importing
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.library_add),
-              label: Text(
-                state.importing
-                    ? 'Đang nhập...'
-                    : '4. Nhập ${state.drafts.where((d) => d.selected).length} mục đã chọn',
-              ),
-            ),
           ],
         ],
+      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionBar(NotionSyncState state, NotionSyncController controller) {
+    final theme = Theme.of(context);
+    final drafts = state.drafts;
+    final selected = drafts.where((d) => d.selected).length;
+    final working = state.loading || state.importing;
+    const spinner = SizedBox(
+      width: 18,
+      height: 18,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    );
+    return Material(
+      color: theme.colorScheme.surfaceContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (state.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(state.error!, style: TextStyle(color: theme.colorScheme.error)),
+              ),
+            if (drafts.isEmpty)
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                onPressed: working ? null : controller.fetchPreview,
+                icon: state.loading ? spinner : const Icon(Icons.cloud_download),
+                label: Text(state.loading ? 'Đang tải...' : 'Lấy danh sách từ Notion'),
+              )
+            else ...[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                onPressed: working || selected == 0
+                    ? null
+                    : () async {
+                        final count = await controller.importSelected();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Đã nhập $count truyện vào thư viện.')),
+                          );
+                        }
+                      },
+                icon: state.importing ? spinner : const Icon(Icons.library_add),
+                label: Text(state.importing ? 'Đang nhập...' : 'Nhập $selected truyện đã chọn'),
+              ),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '${drafts.length} mục (${drafts.where((d) => d.isNew).length} mới)',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  TextButton(
+                    onPressed: () => controller.selectAll(true),
+                    child: const Text('Chọn tất cả'),
+                  ),
+                  TextButton(
+                    onPressed: () => controller.selectAll(false),
+                    child: const Text('Bỏ chọn'),
+                  ),
+                  TextButton(
+                    onPressed: working ? null : controller.fetchPreview,
+                    child: const Text('Tải lại'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
