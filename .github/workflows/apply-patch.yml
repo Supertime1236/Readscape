@@ -1,41 +1,82 @@
 
-name: Apply Uploaded Patch
+name: Apply Patch and Release
 
 on:
   push:
+    branches:
+      - master
     paths:
       - 'patches/inbox/*.patch'
 
 permissions:
   contents: write
 
+concurrency:
+  group: readscape-patch-release
+  cancel-in-progress: false
+
 jobs:
-  apply-patch:
+  apply:
     runs-on: ubuntu-latest
+
+    outputs:
+      version: ${{ steps.apply.outputs.version }}
+      commit_sha: ${{ steps.apply.outputs.commit_sha }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Apply patch
+      - name: Apply uploaded patch
+        id: apply
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
 
-          patches=(patches/inbox/*.patch)
+          PATCHES="$(git diff-tree \
+            --no-commit-id \
+            --name-only \
+            -r "$GITHUB_SHA" \
+            -- 'patches/inbox/*.patch')"
 
-          if [ "${#patches[@]}" -ne 1 ]; then
-            echo "Expected exactly one patch file."
+          COUNT="$(printf '%s\n' "$PATCHES" | grep -c . || true)"
+
+          if [ "$COUNT" -ne 1 ]; then
+            echo "Expected exactly one uploaded patch."
             exit 1
           fi
 
-          patch="${patches[0]}"
+          PATCH_FILE="$PATCHES"
 
-          git apply --check "$patch"
-          git apply "$patch"
+          if [ ! -f "$PATCH_FILE" ]; then
+            echo "Patch file not found."
+            exit 1
+          fi
 
-          rm "$patch"
+          BASENAME="$(basename "$PATCH_FILE")"
+          VERSION="${BASENAME%.patch}"
+
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid patch filename: $BASENAME"
+            echo "Expected: v1.0.6.patch"
+            exit 1
+          fi
+
+          VERSION="${VERSION#v}"
+
+          if git ls-remote --tags origin "refs/tags/v${VERSION}" | grep -q .; then
+            echo "Release tag v${VERSION} already exists."
+            exit 1
+          fi
+
+          echo "Applying $PATCH_FILE"
+
+          git apply --check "$PATCH_FILE"
+          git apply "$PATCH_FILE"
+
+          rm "$PATCH_FILE"
 
           git config user.name "github-actions[bot]"
           git config user.email \
@@ -44,9 +85,26 @@ jobs:
           git add -A
 
           if git diff --cached --quiet; then
-            echo "No changes to commit."
+            echo "Patch produced no changes."
             exit 1
           fi
 
-          git commit -m "Apply patch: $(basename "$patch")"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          git commit -m "Apply patch: v${VERSION}"
+
+          git push origin HEAD:master
+
+          COMMIT_SHA="$(git rev-parse HEAD)"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: apply
+
+    uses: ./.github/workflows/release.yml
+
+    with:
+      version: ${{ needs.apply.outputs.version }}
+      source_sha: ${{ needs.apply.outputs.commit_sha }}
+
+    secrets: inherit

@@ -1,11 +1,23 @@
-# Builds a signed APK and publishes it as a GitHub Release when you push a tag:
-#   git tag v1.1.0 && git push origin v1.1.0
 
 name: Release APK
 
 on:
+  # Giữ khả năng phát hành thủ công bằng Git tag như trước.
   push:
-    tags: ['v*']
+    tags:
+      - 'v*'
+
+  # Cho phép workflow Apply Patch gọi workflow này.
+  workflow_call:
+    inputs:
+      version:
+        description: "Release version without v prefix"
+        required: true
+        type: string
+      source_sha:
+        description: "Commit SHA containing applied patch"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -19,19 +31,55 @@ jobs:
         working-directory: apps/mobile
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
 
-      - uses: actions/setup-java@v4
+          if [ "$EVENT_NAME" = "workflow_call" ]; then
+            VERSION="$INPUT_VERSION"
+            SOURCE_SHA="$INPUT_SHA"
+          else
+            VERSION="${REF_NAME#v}"
+            SOURCE_SHA="$EVENT_SHA"
+          fi
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version: $VERSION"
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: subosito/flutter-action@v2
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - run: flutter pub get
+      - name: Install dependencies
+        run: flutter pub get
 
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
@@ -48,62 +96,57 @@ jobs:
         run: |
           set -euo pipefail
 
-          test -n "$KEYSTORE_BASE64" || {
-            echo "Missing ANDROID_KEYSTORE_BASE64"
-            exit 1
-          }
-
-          test -n "$STORE_PASSWORD" || {
-            echo "Missing ANDROID_KEYSTORE_PASSWORD"
-            exit 1
-          }
-
-          test -n "$KEY_PASSWORD" || {
-            echo "Missing ANDROID_KEY_PASSWORD"
-            exit 1
-          }
-
-          test -n "$KEY_ALIAS" || {
-            echo "Missing ANDROID_KEY_ALIAS"
-            exit 1
-          }
+          test -n "$KEYSTORE_BASE64"
+          test -n "$STORE_PASSWORD"
+          test -n "$KEY_PASSWORD"
+          test -n "$KEY_ALIAS"
 
           echo "$KEYSTORE_BASE64" | base64 -d > android/release.keystore
 
-          test -s android/release.keystore || {
-            echo "Keystore is missing or empty"
-            exit 1
-          }
+          test -s android/release.keystore
 
           printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=%s\n' \
-            "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" "$PWD/android/release.keystore" \
+            "$STORE_PASSWORD" \
+            "$KEY_PASSWORD" \
+            "$KEY_ALIAS" \
+            "$PWD/android/release.keystore" \
             > android/key.properties
 
-      # Build version from tag. READSCAPE_AI_TOKEN = secret APP_TOKEN của Worker;
-      # thiếu secret này thì bản build không có AI dựng sẵn (dùng AI trên máy / key riêng).
-      - name: Build APK
+      - name: Build Full and Lite APK
         env:
           READSCAPE_AI_TOKEN: ${{ secrets.READSCAPE_AI_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_SHA: ${{ steps.meta.outputs.source_sha }}
         run: |
           set -euo pipefail
+
           BUILD_NUMBER="$(date +%s)"
+
           flutter build apk --release \
-            --build-name="${GITHUB_REF_NAME#v}" \
+            --build-name="$VERSION" \
             --build-number="$BUILD_NUMBER" \
             --dart-define=READSCAPE_AI_TOKEN="$READSCAPE_AI_TOKEN"
-          cp build/app/outputs/flutter-apk/app-release.apk "readscape-${GITHUB_REF_NAME}.apk"
-          # Bản nhẹ: chỉ cho máy arm64. Tên "readscape_lite" để xếp sau bản đầy đủ,
-          # vì app bản cũ tải file .apk đầu tiên trong release.
-          flutter build apk --release --split-per-abi --target-platform android-arm64 \
-            --build-name="${GITHUB_REF_NAME#v}" \
+
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "readscape-v${VERSION}.apk"
+
+          flutter build apk --release \
+            --split-per-abi \
+            --target-platform android-arm64 \
+            --build-name="$VERSION" \
             --build-number="$BUILD_NUMBER" \
             --dart-define=READSCAPE_AI_TOKEN="$READSCAPE_AI_TOKEN" \
             --dart-define=READSCAPE_LITE=true
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "readscape_lite-${GITHUB_REF_NAME}.apk"
 
-      - uses: softprops/action-gh-release@v2
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            "readscape_lite-v${VERSION}.apk"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ steps.meta.outputs.source_sha }}
           files: |
-            apps/mobile/readscape-${{ github.ref_name }}.apk
-            apps/mobile/readscape_lite-${{ github.ref_name }}.apk
+            apps/mobile/readscape-v${{ steps.meta.outputs.version }}.apk
+            apps/mobile/readscape_lite-v${{ steps.meta.outputs.version }}.apk
           generate_release_notes: true
