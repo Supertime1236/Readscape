@@ -139,7 +139,7 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
               if (_aiReport != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: Card(
+                  child: SoftCard(
                     child: Padding(
                       padding: const EdgeInsets.all(16),
                       child: SelectableText(_aiReport!),

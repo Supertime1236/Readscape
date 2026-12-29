@@ -83,7 +83,7 @@ ThemeData buildAppTheme({
   const bubble = 28.0;
   final dark = scheme.brightness == Brightness.dark;
   // Lớp kính: thẻ trong hơn; hộp thoại, menu đục hơn để chữ phía sau không lẫn vào.
-  final glass = scheme.surfaceContainerHigh.withValues(alpha: 0.6);
+  final glass = scheme.surfaceContainerHigh.withValues(alpha: 0.45);
   final frost = scheme.surfaceContainerHigh.withValues(alpha: 0.94);
   final edge = BorderSide(color: Colors.white.withValues(alpha: dark ? 0.14 : 0.9));
   final round = BorderRadius.circular(bubble);

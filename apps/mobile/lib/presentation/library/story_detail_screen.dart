@@ -23,6 +23,7 @@ import 'character_profile_screen.dart';
 import 'cover_picker_screen.dart';
 import '../../application/cover_providers.dart';
 import '../widgets/cover_tint.dart';
+import '../widgets/soft_glass.dart';
 
 List<String> extractCharacterNamesFromAi(String rawText) {
   final names = rawText
@@ -274,7 +275,7 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
                   .toList();
               final resolved = const SyncConflictResolver().resolve(views);
               if (views.isEmpty) return const SizedBox.shrink();
-              return Card(
+              return SoftCard(
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Column(

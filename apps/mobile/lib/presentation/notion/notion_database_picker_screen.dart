@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/notion_sync_controller.dart';
 import '../../domain/notion/notion_models.dart';
+import '../widgets/soft_glass.dart';
 
 /// Chọn database chứa danh sách truyện trong số những database
 /// người dùng đã cấp quyền cho app.
@@ -46,7 +47,7 @@ class NotionDatabasePickerScreen extends ConsumerWidget {
                 ...state.databases.map((db) {
                   final score = db.matchScore(mapping);
                   final selected = db.id == state.config.databaseId;
-                  return Card(
+                  return SoftCard(
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(
                       leading: Icon(

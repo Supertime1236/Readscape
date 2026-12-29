@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/di/providers.dart';
 import '../../domain/ai/ai_service.dart';
 import '../../domain/models/story.dart';
+import 'soft_glass.dart';
 
 enum _AiAction { recap, summary, suggest, ask }
 
@@ -108,8 +109,7 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
     final scheme = Theme.of(context).colorScheme;
     final story = widget.story;
 
-    return Card(
-      color: scheme.surfaceContainerLow,
+    return SoftCard(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../domain/models/story.dart';
 import 'status_badge.dart';
 import 'story_avatar.dart';
+import 'soft_glass.dart';
 
 class StoryCard extends StatelessWidget {
   const StoryCard({
@@ -24,7 +25,7 @@ class StoryCard extends StatelessWidget {
       if (story.totalChapters != null) '/ ${story.totalChapters}',
     ].join(' ');
 
-    return Card(
+    return SoftCard(
       child: ListTile(
         onTap: onTap,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

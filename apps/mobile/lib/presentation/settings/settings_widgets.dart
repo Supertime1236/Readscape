@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../theme.dart';
+import '../widgets/soft_glass.dart';
+
 
 /// Khung trang Soft Glass Lavender cho Settings và các trang con.
 class SettingsPage extends StatelessWidget {
@@ -13,10 +14,6 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final base = Theme.of(context);
     final dark = base.brightness == Brightness.dark;
-    final page = base.extension<CustomPalette>() != null
-        ? base.colorScheme.surface
-        : (dark ? const Color(0xFF171727) : const Color(0xFFF5F4FB));
-    final accent = base.colorScheme.primary;
     final button = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
     return Theme(
       data: base.copyWith(
@@ -31,18 +28,7 @@ class SettingsPage extends StatelessWidget {
           style: FilledButton.styleFrom(minimumSize: const Size(64, 48), shape: button),
         ),
       ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topRight,
-            end: Alignment.bottomLeft,
-            colors: [
-              Color.alphaBlend(accent.withValues(alpha: 0.22), page),
-              page,
-              Color.alphaBlend(accent.withValues(alpha: 0.10), page),
-            ],
-          ),
-        ),
+      child: GlassBackground(
         child: Scaffold(
           backgroundColor: Colors.transparent,
           appBar: AppBar(title: Text(title), backgroundColor: Colors.transparent),
@@ -96,15 +82,18 @@ class GlassCard extends StatelessWidget {
           borderRadius: corner,
           child: Material(
               color: dark
-                  ? const Color(0xFF24243A).withValues(alpha: 0.72)
-                  : Colors.white.withValues(alpha: 0.72),
+                  ? const Color(0xFF24243A).withValues(alpha: 0.45)
+                  : Colors.white.withValues(alpha: 0.45),
               shape: RoundedRectangleBorder(
                 borderRadius: corner,
                 side: BorderSide(color: Colors.white.withValues(alpha: dark ? 0.12 : 0.9)),
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+              child: Ink(
+                decoration: BoxDecoration(gradient: glassSheen(context)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+                ),
               ),
             ),
         ),
