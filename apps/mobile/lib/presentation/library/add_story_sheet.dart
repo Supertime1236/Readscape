@@ -8,10 +8,12 @@ import '../../domain/services/anilist_service.dart';
 import '../incoming/incoming_url.dart';
 import '../reading/online_search_screen.dart';
 import '../theme.dart';
+import '../widgets/soft_glass.dart';
 
 /// Trang thêm truyện trượt từ dưới lên.
 Route<void> addStoryRoute({String? url, String? title}) => PageRouteBuilder<void>(
-      pageBuilder: (_, _, _) => AddStoryScreen(prefillUrl: url, prefillTitle: title),
+      pageBuilder: (_, _, _) =>
+          GlassBackground(child: AddStoryScreen(prefillUrl: url, prefillTitle: title)),
       transitionsBuilder: (_, a, _, child) => SlideTransition(
         position: Tween(begin: const Offset(0, 1), end: Offset.zero)
             .animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),

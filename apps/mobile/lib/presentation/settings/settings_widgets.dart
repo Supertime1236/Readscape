@@ -21,7 +21,7 @@ class SettingsPage extends StatelessWidget {
     return Theme(
       data: base.copyWith(
         dialogTheme: base.dialogTheme.copyWith(
-          backgroundColor: dark ? const Color(0xFF24243A) : Colors.white,
+          backgroundColor: (dark ? const Color(0xFF24243A) : Colors.white).withValues(alpha: 0.94),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         ),
         chipTheme: base.chipTheme.copyWith(

@@ -8,6 +8,7 @@ import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
 import '../../domain/services/stats_calculator.dart';
 import '../theme.dart';
+import '../widgets/soft_glass.dart';
 
 class StatisticsScreen extends ConsumerStatefulWidget {
   const StatisticsScreen({super.key});
@@ -221,10 +222,7 @@ class _StatTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(22),
-      ),
+      decoration: glassDecoration(context, 22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -247,10 +245,7 @@ class _Panel extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(22),
-      ),
+      decoration: glassDecoration(context, 22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

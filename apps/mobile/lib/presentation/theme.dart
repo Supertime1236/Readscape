@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'widgets/soft_glass.dart';
+
 /// Bảng màu thương hiệu Readscape.
 class Brand {
   static const ink = Color(0xFF140A2B);
@@ -79,16 +81,40 @@ ThemeData buildAppTheme({
 }) {
   final scheme = _paletteScheme(brightness, palette);
   const bubble = 28.0;
+  final dark = scheme.brightness == Brightness.dark;
+  // Lớp kính: thẻ trong hơn; hộp thoại, menu đục hơn để chữ phía sau không lẫn vào.
+  final glass = scheme.surfaceContainerHigh.withValues(alpha: 0.6);
+  final frost = scheme.surfaceContainerHigh.withValues(alpha: 0.94);
+  final edge = BorderSide(color: Colors.white.withValues(alpha: dark ? 0.14 : 0.9));
+  final round = BorderRadius.circular(bubble);
+  final field = OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: edge);
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     extensions: [if (palette != AppPalette.lavender) const CustomPalette()],
     visualDensity: VisualDensity.standard,
-    scaffoldBackgroundColor: scheme.surface,
+    scaffoldBackgroundColor: Colors.transparent,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {TargetPlatform.android: GlassPageTransitions()},
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: glass,
+      border: field,
+      enabledBorder: field,
+      focusedBorder: field.copyWith(borderSide: BorderSide(color: scheme.primary, width: 1.5)),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: frost,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: edge),
+    ),
+    listTileTheme: ListTileThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
     appBarTheme: AppBarTheme(
       centerTitle: false,
       scrolledUnderElevation: 0,
-      backgroundColor: scheme.surface,
+      backgroundColor: Colors.transparent,
       foregroundColor: scheme.onSurface,
       titleTextStyle: TextStyle(
         fontSize: 26,
@@ -99,12 +125,12 @@ ThemeData buildAppTheme({
     ),
     cardTheme: CardThemeData(
       elevation: 0,
-      color: scheme.surfaceContainerHigh,
+      color: glass,
       clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.symmetric(vertical: 6),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(bubble)),
+      shape: RoundedRectangleBorder(borderRadius: round, side: edge),
     ),
-    chipTheme: const ChipThemeData(shape: StadiumBorder(), side: BorderSide.none),
+    chipTheme: ChipThemeData(backgroundColor: glass, shape: const StadiumBorder(), side: edge),
     navigationBarTheme: NavigationBarThemeData(
       height: 68,
       indicatorShape: const StadiumBorder(),
@@ -122,26 +148,33 @@ ThemeData buildAppTheme({
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+      style: OutlinedButton.styleFrom(
+          backgroundColor: glass, side: edge, shape: const StadiumBorder()),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(shape: const StadiumBorder()),
     ),
-    floatingActionButtonTheme: const FloatingActionButtonThemeData(
-      shape: StadiumBorder(),
-      elevation: 2,
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: scheme.primaryContainer.withValues(alpha: 0.85),
+      shape: StadiumBorder(side: edge),
+      elevation: 0,
     ),
     dialogTheme: DialogThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(bubble)),
+      backgroundColor: frost,
+      shape: RoundedRectangleBorder(borderRadius: round, side: edge),
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
+    bottomSheetTheme: BottomSheetThemeData(
       showDragHandle: true,
+      backgroundColor: frost,
+      modalBackgroundColor: frost,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(bubble)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(bubble)),
+        side: edge,
       ),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
+      elevation: 0,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
     ),
   );

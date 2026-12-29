@@ -167,7 +167,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     hintText: 'Tìm bộ truyện...',
                     prefixIcon: const Icon(Icons.search),
                     filled: true,
-                    fillColor: theme.colorScheme.surfaceContainerHighest,
+                    fillColor: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(16),
                       borderSide: BorderSide.none,
