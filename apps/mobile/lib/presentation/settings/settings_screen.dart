@@ -7,7 +7,10 @@ import '../../application/notion_two_way_sync.dart';
 import '../../core/di/providers.dart';
 import '../../domain/models/records.dart';
 import '../../domain/services/update_service.dart';
+import '../../application/app_palette.dart';
 import '../notion/notion_sync_screen.dart';
+import '../theme.dart';
+import '../wizard/taste_wizard_screen.dart';
 import '../widgets/update_dialog.dart';
 import 'about_screen.dart';
 import 'backup_screen.dart';
@@ -114,6 +117,12 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           ListTile(
+            title: const Text('Sở thích đề xuất'),
+            subtitle: const Text('Dòng, nước và yếu tố hiện ở Trang chủ.'),
+            trailing: _chevron,
+            onTap: () => _open(context, const TasteWizardScreen()),
+          ),
+          ListTile(
             title: const Text('Cài đặt đọc chi tiết'),
             trailing: _chevron,
             onTap: () => _open(context, const _ReadingDetailScreen()),
@@ -211,6 +220,22 @@ class SettingsScreen extends ConsumerWidget {
             title: const Text('Giới thiệu ứng dụng'),
             trailing: _chevron,
             onTap: () => _open(context, const AboutScreen()),
+          ),
+        ]),
+        const GroupTitle('Giao diện'),
+        GlassCard(children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final p in AppPalette.values)
+                ChoiceChip(
+                  avatar: CircleAvatar(
+                      backgroundColor: p == AppPalette.amoled ? Colors.black : p.seed),
+                  label: Text(p.label),
+                  selected: ref.watch(paletteProvider) == p,
+                  onSelected: (_) => ref.read(paletteProvider.notifier).choose(p),
+                ),
+            ]),
           ),
         ]),
         const GroupTitle('Quyền riêng tư'),

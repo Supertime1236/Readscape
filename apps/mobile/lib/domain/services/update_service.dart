@@ -4,6 +4,8 @@ import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../lite.dart';
+
 /// A newer release published on GitHub.
 class UpdateInfo {
   const UpdateInfo({
@@ -56,7 +58,8 @@ class UpdateService {
     String? apk;
     for (final a in (json['assets'] as List?) ?? const []) {
       final name = ((a as Map<String, dynamic>)['name'] as String?) ?? '';
-      if (name.toLowerCase().endsWith('.apk')) {
+      final lower = name.toLowerCase();
+      if (lower.endsWith('.apk') && lower.contains('lite') == kLite) {
         apk = a['browser_download_url'] as String?;
         break;
       }

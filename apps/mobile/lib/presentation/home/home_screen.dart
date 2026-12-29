@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,8 +11,10 @@ import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
 import '../../domain/services/daily_limit_service.dart';
+import '../../domain/services/google_backup.dart';
 import '../library/story_detail_screen.dart';
 import '../reading/open_reading_tab.dart';
+import '../widgets/cover_tint.dart';
 import '../theme.dart';
 import '../widgets/cover_art.dart';
 
@@ -78,7 +78,7 @@ class HomeScreen extends ConsumerWidget {
               tween: Tween(begin: 0.6, end: 1),
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
-                  : const Duration(milliseconds: 1800),
+                  : const Duration(milliseconds: 700),
               curve: Curves.easeOutCubic,
               child: const _Glow(),
               builder: (_, v, child) => Transform.scale(scale: v, child: child),
@@ -95,11 +95,7 @@ class HomeScreen extends ConsumerWidget {
             children: _revealed([
               Row(
                 children: [
-                  CircleAvatar(
-                    radius: 23,
-                    backgroundColor: p.secondary,
-                    child: Icon(Icons.person_rounded, color: p.accent),
-                  ),
+                  const _Avatar(),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -226,6 +222,46 @@ class _Glow extends StatelessWidget {
   }
 }
 
+/// Ảnh tài khoản Google; khách hoặc mất mạng thì hiện icon người.
+class _Avatar extends StatefulWidget {
+  const _Avatar();
+
+  @override
+  State<_Avatar> createState() => _AvatarState();
+}
+
+class _AvatarState extends State<_Avatar> {
+  @override
+  void initState() {
+    super.initState();
+    GoogleBackup.loadAvatar();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette.of(context);
+    final fallback = Icon(Icons.person_rounded, color: p.accent);
+    return ValueListenableBuilder<String?>(
+      valueListenable: GoogleBackup.avatar,
+      builder: (_, url, _) => CircleAvatar(
+        radius: 23,
+        backgroundColor: p.secondary,
+        child: url == null
+            ? fallback
+            : ClipOval(
+                child: CachedNetworkImage(
+                  imageUrl: url,
+                  width: 46,
+                  height: 46,
+                  fit: BoxFit.cover,
+                  errorWidget: (_, _, _) => fallback,
+                ),
+              ),
+      ),
+    );
+  }
+}
+
 /// Màu Soft Glass, chỉ dùng cho Home.
 class _Palette {
   const _Palette(this.page, this.surface, this.secondary, this.text, this.muted, this.border,
@@ -240,8 +276,14 @@ class _Palette {
       Color(0xFFF4F1FF), Color(0xFFB5B1CA), Color(0xFF3A3854), Color(0xFF9A88FF),
       Color(0xFF7564D8), Color(0xFF45415F));
 
-  static _Palette of(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? dark : light;
+  static _Palette of(BuildContext context) {
+    final theme = Theme.of(context);
+    final base = theme.brightness == Brightness.dark ? dark : light;
+    if (theme.extension<CustomPalette>() == null) return base;
+    final c = theme.colorScheme;
+    return _Palette(c.surface, c.surfaceContainerHigh, c.surfaceContainerHighest, c.onSurface,
+        c.onSurfaceVariant, c.outlineVariant, c.primary, c.primary, c.surfaceContainerHighest);
+  }
 }
 
 class _Title extends StatelessWidget {
@@ -301,10 +343,7 @@ class _GlassState extends State<_Glass> {
       ),
       child: ClipRRect(
         borderRadius: corner,
-        // .grouped: các thẻ dùng chung một lần lấy nền, cuộn đỡ tốn hơn.
-        child: BackdropFilter.grouped(
-          filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-          child: Material(
+        child: Material(
             color: p.surface.withValues(alpha: widget.fill),
             shape: RoundedRectangleBorder(
               borderRadius: corner,
@@ -333,7 +372,6 @@ class _GlassState extends State<_Glass> {
               ),
             ),
           ),
-        ),
       ),
     );
     return Listener(
@@ -372,17 +410,14 @@ class _RevealState extends State<_Reveal> with AutomaticKeepAliveClientMixin {
   Widget build(BuildContext context) {
     super.build(context);
     if (MediaQuery.disableAnimationsOf(context)) return widget.child;
-    final wait = widget.order.clamp(0, 8) * 70;
+    final wait = widget.order.clamp(0, 5) * 40;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: Duration(milliseconds: wait + 480),
-      curve: Interval(wait / (wait + 480), 1, curve: Curves.easeOutBack),
+      duration: Duration(milliseconds: wait + 280),
+      curve: Interval(wait / (wait + 280), 1, curve: Curves.easeOutCubic),
       child: widget.child,
-      // Không dùng mờ dần: Opacity làm lớp kính chớp lên khi hiện xong.
-      builder: (_, t, child) => Transform.translate(
-        offset: Offset(0, 36 * (1 - t)),
-        child: Transform.scale(scale: 0.94 + 0.06 * t, child: child),
-      ),
+      builder: (_, t, child) =>
+          Transform.translate(offset: Offset(0, 16 * (1 - t)), child: child),
     );
   }
 }
@@ -567,7 +602,7 @@ class _Bar extends StatelessWidget {
       tween: Tween(begin: 0, end: value),
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : const Duration(milliseconds: 900),
+          : const Duration(milliseconds: 500),
       curve: Curves.easeOutCubic,
       builder: (_, v, _) => LinearProgressIndicator(
         value: v,
@@ -593,6 +628,10 @@ class _ContinueCard extends ConsumerWidget {
     final progress = _progress(story);
     final cover = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 20;
+    final tint = cover == null
+        ? null
+        : ref.watch(coverSchemeProvider((cover, Theme.of(context).brightness))).valueOrNull;
+    final button = tint?.primary ?? p.accent;
     return _Glass(
       strong: true,
       radius: 22,
@@ -640,16 +679,17 @@ class _ContinueCard extends ConsumerWidget {
                     const SizedBox(height: 8),
                     DecoratedBox(
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(colors: [p.accent2, p.accent]),
+                        gradient: LinearGradient(colors: [tint?.primary ?? p.accent2, button]),
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: FilledButton(
                         style: FilledButton.styleFrom(
                           backgroundColor: Colors.transparent,
                           shadowColor: Colors.transparent,
-                          foregroundColor: Theme.of(context).brightness == Brightness.dark
-                              ? p.page
-                              : Colors.white,
+                          foregroundColor: tint?.onPrimary ??
+                              (Theme.of(context).brightness == Brightness.dark
+                                  ? p.page
+                                  : Colors.white),
                           minimumSize: const Size(0, 44),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           shape:

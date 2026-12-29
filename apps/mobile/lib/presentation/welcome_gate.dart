@@ -1,12 +1,16 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../application/reading_taste.dart';
 import '../core/di/providers.dart';
 import '../domain/services/google_backup.dart';
 import '../domain/services/new_chapter_checker.dart';
+import 'reading/in_app_browser_screen.dart';
+import 'wizard/taste_wizard_screen.dart';
 
 /// Màn chọn "Đăng nhập Google" hoặc "Khách" khi mới cài hoặc cài lại app.
 /// Đồng thời tự sao lưu lên Drive mỗi khi rời app.
@@ -41,6 +45,7 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
     } else {
       _checkNewChapters();
       _check();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openFromWidget());
     }
   }
 
@@ -53,7 +58,23 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) _autoBackup();
+    if (state == AppLifecycleState.resumed && !WelcomeGate.skipForTest) _openFromWidget();
     if (state == AppLifecycleState.resumed && !WelcomeGate.skipForTest) _checkNewChapters();
+  }
+
+  static const _widget = MethodChannel('readscape/widget');
+
+  /// Mở app từ widget "Đọc tiếp": vào thẳng truyện đang đọc dở.
+  Future<void> _openFromWidget() async {
+    try {
+      if (await _widget.invokeMethod<bool>('takeResume') != true) return;
+      final stories = await ref.read(storyRepositoryProvider).getAll();
+      final read = stories.where((s) => s.lastReadAt != null).toList()
+        ..sort((a, b) => b.lastReadAt!.compareTo(a.lastReadAt!));
+      if (read.isEmpty || !mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => InAppBrowserScreen(initialStory: read.first)));
+    } catch (_) {}
   }
 
   Future<void> _checkNewChapters() async {
@@ -112,8 +133,24 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
 
   @override
   Widget build(BuildContext context) {
+    // Đổi truyện đang đọc thì cập nhật chữ trên widget.
+    ref.listen(currentStoryProvider, (_, story) {
+      if (story == null || WelcomeGate.skipForTest) return;
+      final chapter = story.lastReadChapter ?? story.currentChapter;
+      _widget
+          .invokeMethod<void>('setStory',
+              chapter == null ? story.title : '${story.title} · Chap $chapter')
+          .catchError((_) {});
+    });
     if (_show == null) return const Scaffold();
-    if (_show == false) return widget.child;
+    if (_show == false) {
+      if (WelcomeGate.skipForTest) return widget.child;
+      final taste = ref.watch(tasteProvider);
+      // Chưa chọn sở thích (kể cả người dùng cũ): hỏi một lần.
+      return taste.hasValue && taste.value == null
+          ? TasteWizardScreen(onDone: () {})
+          : widget.child;
+    }
     final theme = Theme.of(context);
 
     return Scaffold(

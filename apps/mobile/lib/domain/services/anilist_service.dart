@@ -46,6 +46,26 @@ class AniListService {
   final http.Client _client;
   static const _endpoint = 'https://graphql.anilist.co';
 
+  /// Tổng số chap của truyện trùng đúng tên; null nếu không rõ (thường là
+  /// truyện chưa hoàn thành).
+  Future<int?> findTotalChapters(String title) async {
+    const gql = r'''
+      query ($search: String) {
+        Page(perPage: 5) {
+          media(search: $search, type: MANGA) { title { romaji english native } synonyms chapters }
+        }
+      }
+    ''';
+    String key(Object? t) =>
+        '$t'.toLowerCase().replaceAll(RegExp(r'[\s\p{P}\p{S}]', unicode: true), '');
+    final data = await _post(gql, {'search': title});
+    for (final m in (data?['Page']?['media'] as List?) ?? const []) {
+      final names = [...(m['title'] as Map).values, ...?(m['synonyms'] as List?)];
+      if (names.any((n) => key(n) == key(title))) return m['chapters'] as int?;
+    }
+    return null;
+  }
+
   /// Multiple cover candidates for [query], for a manual "pick the right
   /// one" UI — unlike CoverImageService, which only returns its single
   /// best guess for automatic use.

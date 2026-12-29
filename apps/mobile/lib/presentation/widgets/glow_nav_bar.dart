@@ -25,7 +25,7 @@ class GlowNavBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final dark = scheme.brightness == Brightness.dark;
     final still = MediaQuery.disableAnimationsOf(context);
-    final move = still ? Duration.zero : const Duration(milliseconds: 420);
+    final move = still ? Duration.zero : const Duration(milliseconds: 260);
     final corner = BorderRadius.circular(26);
     return SafeArea(
       top: false,
@@ -45,7 +45,7 @@ class GlowNavBar extends StatelessWidget {
         child: ClipRRect(
           borderRadius: corner,
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
             child: Material(
               color: (dark ? scheme.surfaceContainerHigh : Colors.white).withValues(alpha: 0.42),
               shape: RoundedRectangleBorder(
@@ -66,7 +66,7 @@ class GlowNavBar extends StatelessWidget {
                       height: 30,
                       child: AnimatedAlign(
                         duration: move,
-                        curve: Curves.easeOutBack,
+                        curve: Curves.easeOutCubic,
                         alignment: Alignment(-1 + index * 0.5, 0),
                         child: FractionallySizedBox(
                           widthFactor: 0.2,
@@ -134,7 +134,7 @@ class _Item extends StatelessWidget {
     final color = selected ? active : scheme.onSurfaceVariant;
 
     final still = MediaQuery.disableAnimationsOf(context);
-    final move = still ? Duration.zero : const Duration(milliseconds: 420);
+    final move = still ? Duration.zero : const Duration(milliseconds: 260);
 
     final mark = center
         ? AnimatedContainer(
@@ -158,7 +158,7 @@ class _Item extends StatelessWidget {
             ),
             child: AnimatedRotation(
               duration: move,
-              curve: Curves.easeOutBack,
+              curve: Curves.easeOutCubic,
               turns: selected && !still ? 1 : 0,
               child: Icon(icon, size: 24, color: Brand.ink),
             ),
@@ -169,7 +169,7 @@ class _Item extends StatelessWidget {
             // Icon nảy lên khi chọn tab.
             child: AnimatedScale(
               duration: move,
-              curve: Curves.elasticOut,
+              curve: Curves.easeOutBack,
               scale: selected ? 1.18 : 1,
               child: Icon(icon, size: 22, color: color),
             ),

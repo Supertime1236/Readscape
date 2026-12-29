@@ -1,0 +1,3447 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 566fbc8..5eb32ec 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -84,16 +84,26 @@ jobs:
+       - name: Build APK
+         env:
+           READSCAPE_AI_TOKEN: ${{ secrets.READSCAPE_AI_TOKEN }}
+-        run: >
+-          flutter build apk --release
+-          --build-name="${GITHUB_REF_NAME#v}"
+-          --build-number="$(date +%s)"
+-          --dart-define=READSCAPE_AI_TOKEN="$READSCAPE_AI_TOKEN"
+-
+-      - name: Name the file
+-        run: cp build/app/outputs/flutter-apk/app-release.apk "readscape-${GITHUB_REF_NAME}.apk"
++        run: |
++          set -euo pipefail
++          BUILD_NUMBER="$(date +%s)"
++          flutter build apk --release \
++            --build-name="${GITHUB_REF_NAME#v}" \
++            --build-number="$BUILD_NUMBER" \
++            --dart-define=READSCAPE_AI_TOKEN="$READSCAPE_AI_TOKEN"
++          cp build/app/outputs/flutter-apk/app-release.apk "readscape-${GITHUB_REF_NAME}.apk"
++          # Bản nhẹ: chỉ cho máy arm64. Tên "readscape_lite" để xếp sau bản đầy đủ,
++          # vì app bản cũ tải file .apk đầu tiên trong release.
++          flutter build apk --release --split-per-abi --target-platform android-arm64 \
++            --build-name="${GITHUB_REF_NAME#v}" \
++            --build-number="$BUILD_NUMBER" \
++            --dart-define=READSCAPE_AI_TOKEN="$READSCAPE_AI_TOKEN" \
++            --dart-define=READSCAPE_LITE=true
++          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "readscape_lite-${GITHUB_REF_NAME}.apk"
+ 
+       - uses: softprops/action-gh-release@v2
+         with:
+-          files: apps/mobile/readscape-${{ github.ref_name }}.apk
++          files: |
++            apps/mobile/readscape-${{ github.ref_name }}.apk
++            apps/mobile/readscape_lite-${{ github.ref_name }}.apk
+           generate_release_notes: true
+\ No newline at end of file
+diff --git a/apps/mobile/android/app/src/main/AndroidManifest.xml b/apps/mobile/android/app/src/main/AndroidManifest.xml
+index ccd4268..19de1ea 100644
+--- a/apps/mobile/android/app/src/main/AndroidManifest.xml
++++ b/apps/mobile/android/app/src/main/AndroidManifest.xml
+@@ -18,6 +18,17 @@
+         android:allowBackup="true"
+         android:fullBackupContent="@xml/backup_rules"
+         android:dataExtractionRules="@xml/data_extraction_rules">
++        <receiver
++            android:name=".ResumeWidget"
++            android:label="Đọc tiếp"
++            android:exported="false">
++            <intent-filter>
++                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
++            </intent-filter>
++            <meta-data
++                android:name="android.appwidget.provider"
++                android:resource="@xml/resume_widget_info"/>
++        </receiver>
+         <service
+             android:name=".QuickReadOverlayService"
+             android:enabled="true"
+diff --git a/apps/mobile/android/app/src/main/kotlin/com/blreading/bl_reading_manager/MainActivity.kt b/apps/mobile/android/app/src/main/kotlin/com/blreading/bl_reading_manager/MainActivity.kt
+index 0e4d8d5..9f81430 100644
+--- a/apps/mobile/android/app/src/main/kotlin/com/blreading/bl_reading_manager/MainActivity.kt
++++ b/apps/mobile/android/app/src/main/kotlin/com/blreading/bl_reading_manager/MainActivity.kt
+@@ -36,9 +36,30 @@ class MainActivity : FlutterActivity() {
+         return super.dispatchKeyEvent(event)
+     }
+ 
++    override fun onNewIntent(intent: Intent) {
++        super.onNewIntent(intent)
++        setIntent(intent)
++    }
++
+     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+         super.configureFlutterEngine(flutterEngine)
+ 
++        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "readscape/widget")
++            .setMethodCallHandler { call, result ->
++                when (call.method) {
++                    "takeResume" -> {
++                        val resume = intent?.getBooleanExtra("resume", false) == true
++                        intent?.removeExtra("resume")
++                        result.success(resume)
++                    }
++                    "setStory" -> {
++                        ResumeWidget.save(this, call.arguments as? String ?: "")
++                        result.success(null)
++                    }
++                    else -> result.notImplemented()
++                }
++            }
++
+         readerChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "readscape/reader")
+         readerChannel?.setMethodCallHandler { call, result ->
+             if (call.method == "setReading") {
+diff --git a/apps/mobile/android/app/src/main/kotlin/com/blreading/bl_reading_manager/ResumeWidget.kt b/apps/mobile/android/app/src/main/kotlin/com/blreading/bl_reading_manager/ResumeWidget.kt
+new file mode 100644
+index 0000000..3ce7f6c
+--- /dev/null
++++ b/apps/mobile/android/app/src/main/kotlin/com/blreading/bl_reading_manager/ResumeWidget.kt
+@@ -0,0 +1,41 @@
++package com.blreading.bl_reading_manager
++
++import android.app.PendingIntent
++import android.appwidget.AppWidgetManager
++import android.appwidget.AppWidgetProvider
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.widget.RemoteViews
++
++/** Widget "Đọc tiếp" trên màn hình chính. */
++class ResumeWidget : AppWidgetProvider() {
++    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
++        val title = context.getSharedPreferences("resume_widget", Context.MODE_PRIVATE)
++            .getString("title", null) ?: "Mở truyện đang đọc"
++        val open = Intent(context, MainActivity::class.java)
++            .setAction("readscape.RESUME")
++            .putExtra("resume", true)
++            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
++        val tap = PendingIntent.getActivity(
++            context, 0, open,
++            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
++        )
++        for (id in ids) {
++            val views = RemoteViews(context.packageName, R.layout.resume_widget)
++            views.setTextViewText(R.id.resume_title, title)
++            views.setOnClickPendingIntent(R.id.resume_root, tap)
++            manager.updateAppWidget(id, views)
++        }
++    }
++
++    companion object {
++        fun save(context: Context, title: String) {
++            context.getSharedPreferences("resume_widget", Context.MODE_PRIVATE)
++                .edit().putString("title", title).apply()
++            val manager = AppWidgetManager.getInstance(context)
++            val ids = manager.getAppWidgetIds(ComponentName(context, ResumeWidget::class.java))
++            ResumeWidget().onUpdate(context, manager, ids)
++        }
++    }
++}
+diff --git a/apps/mobile/android/app/src/main/res/drawable/resume_widget_bg.xml b/apps/mobile/android/app/src/main/res/drawable/resume_widget_bg.xml
+new file mode 100644
+index 0000000..f3cad45
+--- /dev/null
++++ b/apps/mobile/android/app/src/main/res/drawable/resume_widget_bg.xml
+@@ -0,0 +1,4 @@
++<shape xmlns:android="http://schemas.android.com/apk/res/android">
++    <gradient android:startColor="#6B2CF5" android:endColor="#FF2E8A" android:angle="0" />
++    <corners android:radius="22dp" />
++</shape>
+diff --git a/apps/mobile/android/app/src/main/res/layout/resume_widget.xml b/apps/mobile/android/app/src/main/res/layout/resume_widget.xml
+new file mode 100644
+index 0000000..a2a29aa
+--- /dev/null
++++ b/apps/mobile/android/app/src/main/res/layout/resume_widget.xml
+@@ -0,0 +1,26 @@
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/resume_root"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    android:background="@drawable/resume_widget_bg"
++    android:gravity="center_vertical"
++    android:orientation="vertical"
++    android:padding="14dp">
++
++    <TextView
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:text="▶ Đọc tiếp"
++        android:textColor="#FFFFFF"
++        android:textSize="16sp"
++        android:textStyle="bold" />
++
++    <TextView
++        android:id="@+id/resume_title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:ellipsize="end"
++        android:maxLines="2"
++        android:textColor="#FFFFFF"
++        android:textSize="13sp" />
++</LinearLayout>
+diff --git a/apps/mobile/android/app/src/main/res/xml/resume_widget_info.xml b/apps/mobile/android/app/src/main/res/xml/resume_widget_info.xml
+new file mode 100644
+index 0000000..97d67a5
+--- /dev/null
++++ b/apps/mobile/android/app/src/main/res/xml/resume_widget_info.xml
+@@ -0,0 +1,7 @@
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:initialLayout="@layout/resume_widget"
++    android:minWidth="180dp"
++    android:minHeight="56dp"
++    android:resizeMode="horizontal|vertical"
++    android:updatePeriodMillis="0"
++    android:widgetCategory="home_screen" />
+diff --git a/apps/mobile/lib/app.dart b/apps/mobile/lib/app.dart
+index 2fc24af..c7d8076 100644
+--- a/apps/mobile/lib/app.dart
++++ b/apps/mobile/lib/app.dart
+@@ -13,6 +13,9 @@ import 'presentation/splash_gate.dart';
+ import 'presentation/notion/notion_sync_screen.dart';
+ import 'presentation/shell.dart';
+ import 'presentation/theme.dart';
++import 'lite.dart';
++import 'application/app_palette.dart';
++import 'presentation/lite/lite_home.dart';
+ import 'presentation/welcome_gate.dart';
+ 
+ class BlReaderApp extends ConsumerStatefulWidget {
+@@ -102,13 +105,21 @@ class _BlReaderAppState extends ConsumerState<BlReaderApp> {
+ 
+   @override
+   Widget build(BuildContext context) {
++    final palette = ref.watch(paletteProvider);
+     return MaterialApp(
++      // AMOLED chỉ có nền đen.
++      themeMode: palette == AppPalette.amoled ? ThemeMode.dark : ThemeMode.system,
+       navigatorKey: _nav,
+       title: 'Readscape',
+       debugShowCheckedModeBanner: false,
+-      theme: buildAppTheme(brightness: Brightness.light),
+-      darkTheme: buildAppTheme(brightness: Brightness.dark),
+-      home: const SplashGate(child: WelcomeGate(child: AppShell())),
++      // Bản nhẹ dùng theme mặc định, không splash, không màn chào.
++      theme: kLite
++          ? ThemeData(colorSchemeSeed: Colors.indigo)
++          : buildAppTheme(brightness: Brightness.light, palette: palette),
++      darkTheme: kLite
++          ? ThemeData(colorSchemeSeed: Colors.indigo, brightness: Brightness.dark)
++          : buildAppTheme(brightness: Brightness.dark, palette: palette),
++      home: kLite ? const LiteHome() : const SplashGate(child: WelcomeGate(child: AppShell())),
+     );
+   }
+ }
+\ No newline at end of file
+diff --git a/apps/mobile/lib/application/app_palette.dart b/apps/mobile/lib/application/app_palette.dart
+new file mode 100644
+index 0000000..58f8142
+--- /dev/null
++++ b/apps/mobile/lib/application/app_palette.dart
+@@ -0,0 +1,25 @@
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++
++import '../presentation/theme.dart';
++
++const _key = 'bl_app_palette';
++
++class PaletteController extends Notifier<AppPalette> {
++  @override
++  AppPalette build() {
++    SharedPreferences.getInstance().then((p) {
++      final saved = p.getString(_key);
++      state = AppPalette.values.firstWhere((v) => v.name == saved,
++          orElse: () => AppPalette.lavender);
++    });
++    return AppPalette.lavender;
++  }
++
++  Future<void> choose(AppPalette palette) async {
++    state = palette;
++    await (await SharedPreferences.getInstance()).setString(_key, palette.name);
++  }
++}
++
++final paletteProvider = NotifierProvider<PaletteController, AppPalette>(PaletteController.new);
+diff --git a/apps/mobile/lib/application/latest_chapters_provider.dart b/apps/mobile/lib/application/latest_chapters_provider.dart
+index 983dcff..37f025c 100644
+--- a/apps/mobile/lib/application/latest_chapters_provider.dart
++++ b/apps/mobile/lib/application/latest_chapters_provider.dart
+@@ -4,6 +4,8 @@ import 'dart:convert';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:http/http.dart' as http;
+ 
++import 'reading_taste.dart';
++
+ class LatestChapter {
+   const LatestChapter({
+     required this.title,
+@@ -21,8 +23,6 @@ class LatestChapter {
+   final DateTime time;
+ }
+ 
+-const _boysLove = '5920b825-4181-4a17-beeb-9918b0ff7a30';
+-
+ Future<List<dynamic>> _get(String path, Map<String, dynamic> query) async {
+   final res = await http.get(
+     Uri.https('api.mangadex.org', path, query),
+@@ -32,27 +32,42 @@ Future<List<dynamic>> _get(String path, Map<String, dynamic> query) async {
+   return (jsonDecode(utf8.decode(res.bodyBytes))['data'] as List?) ?? const [];
+ }
+ 
+-/// Manhwa BL vừa có chap mới (bản dịch Anh/Việt trên MangaDex). Lỗi mạng thì trả rỗng.
++/// Truyện hợp sở thích vừa có chap mới (bản Anh/Việt trên MangaDex). Lỗi thì rỗng.
+ final latestChaptersProvider = FutureProvider<List<LatestChapter>>((ref) async {
++  final taste = await ref.watch(tasteProvider.future) ?? const ReadingTaste();
+   // Tự lấy lại sau 30 phút.
+   final timer = Timer(const Duration(minutes: 30), ref.invalidateSelf);
+   ref.onDispose(timer.cancel);
+   try {
+-    final manga = await _get('/manga', {
+-      'limit': '10',
+-      'includedTags[]': _boysLove,
+-      'originalLanguage[]': 'ko',
+-      'availableTranslatedLanguage[]': ['en', 'vi'],
+-      'order[latestUploadedChapter]': 'desc',
+-      'includes[]': 'cover_art',
+-    });
++    String name(dynamic tag) => '${tag['attributes']['name']['en']}';
++    final ids = {for (final t in await _get('/manga/tag', {})) name(t): '${t['id']}'};
++    final wanted = {for (final e in taste.elements) tasteElements[e]!};
++    final manga = <dynamic>[];
++    for (final kind in taste.kinds) {
++      final tag = ids[tasteKinds[kind]];
++      if (tag == null) continue;
++      final found = await _get('/manga', {
++        'limit': '40',
++        'includedTags[]': tag,
++        if (kind == 'BG') 'excludedTags[]': [ids["Boys' Love"]!, ids["Girls' Love"]!],
++        'originalLanguage[]': [for (final o in taste.origins) tasteOrigins[o]!.$2],
++        'availableTranslatedLanguage[]': ['en', 'vi'],
++        'order[latestUploadedChapter]': 'desc',
++        'includes[]': 'cover_art',
++      });
++      manga.addAll(found
++          .where((m) =>
++              wanted.isEmpty ||
++              (m['attributes']['tags'] as List).any((t) => wanted.contains(name(t))))
++          .take(10));
++    }
+     // id chap mới nhất -> truyện
+     final byChapter = <String, Map<String, dynamic>>{
+       for (final m in manga.cast<Map<String, dynamic>>())
+         if (m['attributes']?['latestUploadedChapter'] case final String id) id: m,
+     };
+     if (byChapter.isEmpty) return const [];
+-    final chapters = await _get('/chapter', {'ids[]': byChapter.keys, 'limit': '10'});
++    final chapters = await _get('/chapter', {'ids[]': byChapter.keys, 'limit': '${byChapter.length}'});
+ 
+     final out = <LatestChapter>[];
+     for (final c in chapters.cast<Map<String, dynamic>>()) {
+diff --git a/apps/mobile/lib/application/new_series_provider.dart b/apps/mobile/lib/application/new_series_provider.dart
+index 3478ab9..8b399d8 100644
+--- a/apps/mobile/lib/application/new_series_provider.dart
++++ b/apps/mobile/lib/application/new_series_provider.dart
+@@ -3,6 +3,8 @@ import 'dart:convert';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:http/http.dart' as http;
+ 
++import 'reading_taste.dart';
++
+ class NewSeries {
+   const NewSeries({required this.title, this.imageUrl, this.genres = const [], this.url});
+ 
+@@ -12,46 +14,65 @@ class NewSeries {
+   final String? url;
+ }
+ 
+-/// Truyện BL manhwa mới ra, lấy từ AniList (miễn phí, không cần key).
+-/// Lỗi mạng thì trả về danh sách rỗng, Trang chủ sẽ ẩn mục này.
++/// Truyện mới theo sở thích, lấy từ AniList. Lỗi mạng thì rỗng, Home ẩn mục này.
+ final newSeriesProvider = FutureProvider<List<NewSeries>>((ref) async {
+-  const gql = r'''
+-    query {
+-      Page(perPage: 12) {
+-        media(type: MANGA, countryOfOrigin: "KR", tag: "Boys' Love", status: RELEASING, sort: START_DATE_DESC) {
+-          title { romaji english }
+-          coverImage { extraLarge large }
+-          genres
+-          siteUrl
+-        }
+-      }
++  final taste = await ref.watch(tasteProvider.future) ?? const ReadingTaste();
++  final genres = [for (final e in taste.elements) tasteElements[e]!];
++  // Một request, mỗi cặp dòng × nước là một truy vấn con.
++  final queries = <(String, String)>[];
++  for (final kind in taste.kinds) {
++    for (final origin in taste.origins) {
++      final filter = [
++        'type: MANGA',
++        'countryOfOrigin: "${tasteOrigins[origin]!.$1}"',
++        'status: RELEASING',
++        'sort: START_DATE_DESC',
++        if (kind == 'BL') 'tag: "Boys\' Love"',
++        if (kind == 'GL') 'tag: "Yuri"',
++        // BG: truyện tình cảm không gắn nhãn BL/GL.
++        if (kind == 'BG') 'tag_not_in: ["Boys\' Love", "Yuri"]',
++        if (genres.isNotEmpty) 'genre_in: ${jsonEncode(genres)}'
++        else if (kind == 'BG') 'genre_in: ["Romance"]',
++      ].join(', ');
++      queries.add((kind, 'q${queries.length}: Page(perPage: 12) { media($filter) '
++          '{ title { romaji english } coverImage { extraLarge large } genres siteUrl } }'));
+     }
+-  ''';
++  }
+   try {
+     final res = await http
+         .post(
+           Uri.parse('https://graphql.anilist.co'),
+           headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+-          body: jsonEncode({'query': gql}),
++          body: jsonEncode({'query': 'query { ${queries.map((q) => q.$2).join(' ')} }'}),
+         )
+         .timeout(const Duration(seconds: 12));
+     if (res.statusCode != 200) return const [];
+-    final list = ((jsonDecode(res.body) as Map<String, dynamic>)['data']?['Page']?['media'] as List?) ?? const [];
+-    final out = <NewSeries>[];
+-    for (final m in list) {
+-      final map = m as Map<String, dynamic>;
+-      final title = (map['title']?['english'] as String?) ?? (map['title']?['romaji'] as String?);
+-      final image = (map['coverImage']?['extraLarge'] ?? map['coverImage']?['large']) as String?;
+-      if (title == null || image == null) continue;
+-      out.add(NewSeries(
+-        title: title,
+-        imageUrl: image,
+-        genres: ((map['genres'] as List?) ?? const []).map((e) => e.toString()).take(2).toList(),
+-        url: map['siteUrl'] as String?,
+-      ));
++    final data = (jsonDecode(res.body) as Map<String, dynamic>)['data'] as Map<String, dynamic>;
++    final lists = <List<NewSeries>>[];
++    for (var q = 0; q < queries.length; q++) {
++      final out = <NewSeries>[];
++      for (final m in (data['q$q']?['media'] as List?) ?? const []) {
++        final title = (m['title']?['english'] ?? m['title']?['romaji']) as String?;
++        final image = (m['coverImage']?['extraLarge'] ?? m['coverImage']?['large']) as String?;
++        final all = [for (final g in (m['genres'] as List?) ?? const []) '$g'];
++        if (title == null || image == null) continue;
++        if (queries[q].$1 == 'BG' && !all.contains('Romance')) continue;
++        out.add(NewSeries(
++            title: title,
++            imageUrl: image,
++            genres: all.take(2).toList(),
++            url: m['siteUrl'] as String?));
++      }
++      lists.add(out);
+     }
+-    return out;
++    // Xen kẽ để dòng nào cũng có mặt.
++    final seen = <String>{};
++    return [
++      for (var i = 0; i < 12; i++)
++        for (final l in lists)
++          if (i < l.length && seen.add(l[i].title)) l[i],
++    ].take(12).toList();
+   } catch (_) {
+     return const [];
+   }
+-});
+\ No newline at end of file
++});
+diff --git a/apps/mobile/lib/application/reading_taste.dart b/apps/mobile/lib/application/reading_taste.dart
+new file mode 100644
+index 0000000..0127208
+--- /dev/null
++++ b/apps/mobile/lib/application/reading_taste.dart
+@@ -0,0 +1,49 @@
++import 'dart:convert';
++
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++
++/// Lựa chọn hiển thị -> tên dùng khi hỏi nguồn.
++const tasteKinds = {'BL': "Boys' Love", 'GL': "Girls' Love", 'BG': 'Romance'};
++const tasteOrigins = {'Manhwa': ('KR', 'ko'), 'Manga': ('JP', 'ja'), 'Manhua': ('CN', 'zh')};
++const tasteElements = {
++  'Horror': 'Horror',
++  'Comedy': 'Comedy',
++  'Buồn': 'Drama',
++  'Hành động': 'Action',
++  'Fantasy': 'Fantasy',
++  'Tâm lý': 'Psychological',
++  'Bí ẩn': 'Mystery',
++  'Siêu nhiên': 'Supernatural',
++  'Đời thường': 'Slice of Life',
++  'Giật gân': 'Thriller',
++};
++
++class ReadingTaste {
++  const ReadingTaste({
++    this.kinds = const {'BL'},
++    this.origins = const {'Manhwa'},
++    this.elements = const {},
++  });
++
++  /// [elements] rỗng nghĩa là yếu tố nào cũng được.
++  final Set<String> kinds, origins, elements;
++}
++
++const _key = 'bl_reading_taste';
++
++/// null = chưa làm wizard.
++final tasteProvider = FutureProvider<ReadingTaste?>((ref) async {
++  final raw = (await SharedPreferences.getInstance()).getString(_key);
++  if (raw == null) return null;
++  final m = jsonDecode(raw) as Map<String, dynamic>;
++  Set<String> read(String k) => {...(m[k] as List).cast<String>()};
++  return ReadingTaste(kinds: read('k'), origins: read('o'), elements: read('e'));
++});
++
++Future<void> saveTaste(ReadingTaste t) async {
++  await (await SharedPreferences.getInstance()).setString(
++    _key,
++    jsonEncode({'k': [...t.kinds], 'o': [...t.origins], 'e': [...t.elements]}),
++  );
++}
+diff --git a/apps/mobile/lib/domain/notion/notion_service.dart b/apps/mobile/lib/domain/notion/notion_service.dart
+index eab9376..acbc4a2 100644
+--- a/apps/mobile/lib/domain/notion/notion_service.dart
++++ b/apps/mobile/lib/domain/notion/notion_service.dart
+@@ -220,6 +220,90 @@ class NotionService {
+     }
+   }
+ 
++  Future<Map<String, dynamic>> _postJson(
++      String token, String path, Map<String, dynamic> body) async {
++    final response = await _client.post(
++      Uri.parse('$_base/$path'),
++      headers: {
++        'Authorization': 'Bearer $token',
++        'Notion-Version': _apiVersion,
++        'Content-Type': 'application/json',
++      },
++      body: jsonEncode(body),
++    );
++    if (response.statusCode != 200) {
++      throw NotionApiException(response.statusCode, _extractError(response.body));
++    }
++    return jsonDecode(response.body) as Map<String, dynamic>;
++  }
++
++  /// Tạo database truyện trống cho người dùng mới. Nằm trong trang họ đã cấp
++  /// quyền; không có trang nào thì tạo một trang riêng tư tên Readscape.
++  Future<NotionDatabaseInfo> createLibraryDatabase({required String token}) async {
++    List<Map<String, dynamic>> text(String t) => [
++          {
++            'type': 'text',
++            'text': {'content': t},
++          },
++        ];
++    final found = await _postJson(token, 'search', {
++      'filter': {'property': 'object', 'value': 'page'},
++      'page_size': 50,
++    });
++    String? parent;
++    for (final p in (found['results'] as List).cast<Map<String, dynamic>>()) {
++      final type = p['parent']?['type'];
++      if (type == 'workspace' || type == 'page_id') {
++        parent = p['id'] as String;
++        break;
++      }
++    }
++    parent ??= (await _postJson(token, 'pages', {
++      'parent': {'type': 'workspace', 'workspace': true},
++      'properties': {
++        'title': {'title': text('Readscape')},
++      },
++    }))['id'] as String;
++
++    final database = await _postJson(token, 'databases', {
++      'parent': {'type': 'page_id', 'page_id': parent},
++      'title': text('Truyện của tôi'),
++      'properties': {
++        'Title': {'title': {}},
++        'Status': {'select': {}},
++        'Chapters': {'number': {}},
++        'URL': {'url': {}},
++        'Category': {'select': {}},
++        'Genres': {'multi_select': {}},
++      },
++    });
++    return NotionDatabaseInfo(id: database['id'] as String, title: 'Truyện của tôi');
++  }
++
++  /// Tạo một dòng mới trong database, trả về id của trang.
++  Future<String> createPage({
++    required String token,
++    required String databaseId,
++    required Map<String, dynamic> properties,
++  }) async {
++    final response = await _client.post(
++      Uri.parse('$_base/pages'),
++      headers: {
++        'Authorization': 'Bearer $token',
++        'Notion-Version': _apiVersion,
++        'Content-Type': 'application/json',
++      },
++      body: jsonEncode({
++        'parent': {'database_id': databaseId},
++        'properties': properties,
++      }),
++    );
++    if (response.statusCode != 200) {
++      throw NotionApiException(response.statusCode, _extractError(response.body));
++    }
++    return (jsonDecode(response.body) as Map<String, dynamic>)['id'] as String;
++  }
++
+   /// Updates only the given properties on an existing page. Does not send page body/HTML.
+   Future<void> updatePageProperties({
+     required String token,
+diff --git a/apps/mobile/lib/domain/services/anilist_service.dart b/apps/mobile/lib/domain/services/anilist_service.dart
+index 0f1692c..72bfb5f 100644
+--- a/apps/mobile/lib/domain/services/anilist_service.dart
++++ b/apps/mobile/lib/domain/services/anilist_service.dart
+@@ -46,6 +46,26 @@ class AniListService {
+   final http.Client _client;
+   static const _endpoint = 'https://graphql.anilist.co';
+ 
++  /// Tổng số chap của truyện trùng đúng tên; null nếu không rõ (thường là
++  /// truyện chưa hoàn thành).
++  Future<int?> findTotalChapters(String title) async {
++    const gql = r'''
++      query ($search: String) {
++        Page(perPage: 5) {
++          media(search: $search, type: MANGA) { title { romaji english native } synonyms chapters }
++        }
++      }
++    ''';
++    String key(Object? t) =>
++        '$t'.toLowerCase().replaceAll(RegExp(r'[\s\p{P}\p{S}]', unicode: true), '');
++    final data = await _post(gql, {'search': title});
++    for (final m in (data?['Page']?['media'] as List?) ?? const []) {
++      final names = [...(m['title'] as Map).values, ...?(m['synonyms'] as List?)];
++      if (names.any((n) => key(n) == key(title))) return m['chapters'] as int?;
++    }
++    return null;
++  }
++
+   /// Multiple cover candidates for [query], for a manual "pick the right
+   /// one" UI — unlike CoverImageService, which only returns its single
+   /// best guess for automatic use.
+diff --git a/apps/mobile/lib/domain/services/catalog_service.dart b/apps/mobile/lib/domain/services/catalog_service.dart
+new file mode 100644
+index 0000000..ac6d8fd
+--- /dev/null
++++ b/apps/mobile/lib/domain/services/catalog_service.dart
+@@ -0,0 +1,32 @@
++import 'dart:convert';
++
++import 'package:http/http.dart' as http;
++
++import '../notion/notion_oauth_service.dart';
++
++class CatalogItem {
++  const CatalogItem(this.title, this.author, this.genres, this.chapters, this.cover, this.url);
++
++  final String title;
++  final String? author, cover, url;
++  final List<String> genres;
++  final int? chapters;
++}
++
++Future<List<CatalogItem>> fetchCatalog() async {
++  final base = kNotionOAuthWorkerUrl.replaceAll(RegExp(r'/+$'), '');
++  final res = await http.get(Uri.parse('$base/catalog')).timeout(const Duration(seconds: 40));
++  final body = utf8.decode(res.bodyBytes);
++  if (res.statusCode != 200) throw Exception('Danh mục chưa sẵn sàng (${res.statusCode}).');
++  return [
++    for (final m in (jsonDecode(body)['items'] as List))
++      CatalogItem(
++        m['title'] as String,
++        m['author'] as String?,
++        (m['genres'] as List).cast<String>(),
++        (m['chapters'] as num?)?.toInt(),
++        m['cover'] as String?,
++        m['url'] as String?,
++      ),
++  ];
++}
+diff --git a/apps/mobile/lib/domain/services/google_backup.dart b/apps/mobile/lib/domain/services/google_backup.dart
+index f5f4f15..3fd68a6 100644
+--- a/apps/mobile/lib/domain/services/google_backup.dart
++++ b/apps/mobile/lib/domain/services/google_backup.dart
+@@ -1,6 +1,7 @@
+ import 'dart:convert';
+ import 'dart:io';
+ 
++import 'package:flutter/foundation.dart';
+ import 'package:google_sign_in/google_sign_in.dart';
+ import 'package:http/http.dart' as http;
+ import 'package:path_provider/path_provider.dart';
+@@ -26,6 +27,42 @@ class GoogleBackup {
+   static Future<File> _account() async =>
+       File('${(await getApplicationSupportDirectory()).path}/google_account');
+ 
++  /// Link ảnh đại diện Google, null nếu là khách.
++  static final avatar = ValueNotifier<String?>(null);
++
++  static Future<File> _photo() async =>
++      File('${(await getApplicationSupportDirectory()).path}/google_photo');
++
++  static Future<void> _setAvatar(String? url) async {
++    if (url == null) return;
++    await (await _photo()).writeAsString(url);
++    avatar.value = url;
++  }
++
++  /// Đọc ảnh đã lưu; người đăng nhập từ trước thì hỏi Drive, không hiện hộp thoại.
++  static Future<void> loadAvatar() async {
++    try {
++      final file = await _photo();
++      if (await file.exists()) {
++        avatar.value = await file.readAsString();
++        return;
++      }
++      if (await email() == null) return;
++      await _init();
++      final auth = await GoogleSignIn.instance.authorizationClient
++          .authorizationForScopes(_scopes);
++      if (auth == null) return;
++      final res = await http.get(
++        Uri.parse('https://www.googleapis.com/drive/v3/about?fields=user(photoLink)'),
++        headers: _auth(auth.accessToken),
++      );
++      _check(res);
++      await _setAvatar((jsonDecode(res.body) as Map)['user']?['photoLink'] as String?);
++    } catch (_) {
++      // Chưa lấy được ảnh thì giữ icon mặc định.
++    }
++  }
++
+   /// Email đang đăng nhập, null nếu là khách.
+   static Future<String?> email() async {
+     final file = await _account();
+@@ -48,6 +85,7 @@ class GoogleBackup {
+     }
+     // Chỉ ghi sau khi khôi phục thành công.
+     await (await _account()).writeAsString(user.email);
++    await _setAvatar(user.photoUrl);
+     await _write(token, await repo.exportLibraryJson(), id);
+   }
+ 
+@@ -71,6 +109,9 @@ class GoogleBackup {
+   }
+ 
+   static Future<void> disconnect() async {
++    final photo = await _photo();
++    if (await photo.exists()) await photo.delete();
++    avatar.value = null;
+     final file = await _account();
+     if (await file.exists()) await file.delete();
+     await _init();
+diff --git a/apps/mobile/lib/domain/services/update_service.dart b/apps/mobile/lib/domain/services/update_service.dart
+index ae47a53..e35f17c 100644
+--- a/apps/mobile/lib/domain/services/update_service.dart
++++ b/apps/mobile/lib/domain/services/update_service.dart
+@@ -4,6 +4,8 @@ import 'package:http/http.dart' as http;
+ import 'package:package_info_plus/package_info_plus.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+ 
++import '../../lite.dart';
++
+ /// A newer release published on GitHub.
+ class UpdateInfo {
+   const UpdateInfo({
+@@ -56,7 +58,8 @@ class UpdateService {
+     String? apk;
+     for (final a in (json['assets'] as List?) ?? const []) {
+       final name = ((a as Map<String, dynamic>)['name'] as String?) ?? '';
+-      if (name.toLowerCase().endsWith('.apk')) {
++      final lower = name.toLowerCase();
++      if (lower.endsWith('.apk') && lower.contains('lite') == kLite) {
+         apk = a['browser_download_url'] as String?;
+         break;
+       }
+diff --git a/apps/mobile/lib/lite.dart b/apps/mobile/lib/lite.dart
+new file mode 100644
+index 0000000..739b040
+--- /dev/null
++++ b/apps/mobile/lib/lite.dart
+@@ -0,0 +1,2 @@
++/// Bản nhẹ: build với --dart-define=READSCAPE_LITE=true.
++const kLite = bool.fromEnvironment('READSCAPE_LITE');
+diff --git a/apps/mobile/lib/presentation/home/home_screen.dart b/apps/mobile/lib/presentation/home/home_screen.dart
+index de7d7e3..5ca4c8d 100644
+--- a/apps/mobile/lib/presentation/home/home_screen.dart
++++ b/apps/mobile/lib/presentation/home/home_screen.dart
+@@ -1,5 +1,3 @@
+-import 'dart:ui' show ImageFilter;
+-
+ import 'package:cached_network_image/cached_network_image.dart';
+ import 'package:flutter/material.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+@@ -13,8 +11,10 @@ import '../../core/di/providers.dart';
+ import '../../domain/models/enums.dart';
+ import '../../domain/models/story.dart';
+ import '../../domain/services/daily_limit_service.dart';
++import '../../domain/services/google_backup.dart';
+ import '../library/story_detail_screen.dart';
+ import '../reading/open_reading_tab.dart';
++import '../widgets/cover_tint.dart';
+ import '../theme.dart';
+ import '../widgets/cover_art.dart';
+ 
+@@ -78,7 +78,7 @@ class HomeScreen extends ConsumerWidget {
+               tween: Tween(begin: 0.6, end: 1),
+               duration: MediaQuery.disableAnimationsOf(context)
+                   ? Duration.zero
+-                  : const Duration(milliseconds: 1800),
++                  : const Duration(milliseconds: 700),
+               curve: Curves.easeOutCubic,
+               child: const _Glow(),
+               builder: (_, v, child) => Transform.scale(scale: v, child: child),
+@@ -95,11 +95,7 @@ class HomeScreen extends ConsumerWidget {
+             children: _revealed([
+               Row(
+                 children: [
+-                  CircleAvatar(
+-                    radius: 23,
+-                    backgroundColor: p.secondary,
+-                    child: Icon(Icons.person_rounded, color: p.accent),
+-                  ),
++                  const _Avatar(),
+                   const SizedBox(width: 12),
+                   Expanded(
+                     child: Column(
+@@ -226,6 +222,46 @@ class _Glow extends StatelessWidget {
+   }
+ }
+ 
++/// Ảnh tài khoản Google; khách hoặc mất mạng thì hiện icon người.
++class _Avatar extends StatefulWidget {
++  const _Avatar();
++
++  @override
++  State<_Avatar> createState() => _AvatarState();
++}
++
++class _AvatarState extends State<_Avatar> {
++  @override
++  void initState() {
++    super.initState();
++    GoogleBackup.loadAvatar();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final p = _Palette.of(context);
++    final fallback = Icon(Icons.person_rounded, color: p.accent);
++    return ValueListenableBuilder<String?>(
++      valueListenable: GoogleBackup.avatar,
++      builder: (_, url, _) => CircleAvatar(
++        radius: 23,
++        backgroundColor: p.secondary,
++        child: url == null
++            ? fallback
++            : ClipOval(
++                child: CachedNetworkImage(
++                  imageUrl: url,
++                  width: 46,
++                  height: 46,
++                  fit: BoxFit.cover,
++                  errorWidget: (_, _, _) => fallback,
++                ),
++              ),
++      ),
++    );
++  }
++}
++
+ /// Màu Soft Glass, chỉ dùng cho Home.
+ class _Palette {
+   const _Palette(this.page, this.surface, this.secondary, this.text, this.muted, this.border,
+@@ -240,8 +276,14 @@ class _Palette {
+       Color(0xFFF4F1FF), Color(0xFFB5B1CA), Color(0xFF3A3854), Color(0xFF9A88FF),
+       Color(0xFF7564D8), Color(0xFF45415F));
+ 
+-  static _Palette of(BuildContext context) =>
+-      Theme.of(context).brightness == Brightness.dark ? dark : light;
++  static _Palette of(BuildContext context) {
++    final theme = Theme.of(context);
++    final base = theme.brightness == Brightness.dark ? dark : light;
++    if (theme.extension<CustomPalette>() == null) return base;
++    final c = theme.colorScheme;
++    return _Palette(c.surface, c.surfaceContainerHigh, c.surfaceContainerHighest, c.onSurface,
++        c.onSurfaceVariant, c.outlineVariant, c.primary, c.primary, c.surfaceContainerHighest);
++  }
+ }
+ 
+ class _Title extends StatelessWidget {
+@@ -301,10 +343,7 @@ class _GlassState extends State<_Glass> {
+       ),
+       child: ClipRRect(
+         borderRadius: corner,
+-        // .grouped: các thẻ dùng chung một lần lấy nền, cuộn đỡ tốn hơn.
+-        child: BackdropFilter.grouped(
+-          filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+-          child: Material(
++        child: Material(
+             color: p.surface.withValues(alpha: widget.fill),
+             shape: RoundedRectangleBorder(
+               borderRadius: corner,
+@@ -333,7 +372,6 @@ class _GlassState extends State<_Glass> {
+               ),
+             ),
+           ),
+-        ),
+       ),
+     );
+     return Listener(
+@@ -372,17 +410,14 @@ class _RevealState extends State<_Reveal> with AutomaticKeepAliveClientMixin {
+   Widget build(BuildContext context) {
+     super.build(context);
+     if (MediaQuery.disableAnimationsOf(context)) return widget.child;
+-    final wait = widget.order.clamp(0, 8) * 70;
++    final wait = widget.order.clamp(0, 5) * 40;
+     return TweenAnimationBuilder<double>(
+       tween: Tween(begin: 0, end: 1),
+-      duration: Duration(milliseconds: wait + 480),
+-      curve: Interval(wait / (wait + 480), 1, curve: Curves.easeOutBack),
++      duration: Duration(milliseconds: wait + 280),
++      curve: Interval(wait / (wait + 280), 1, curve: Curves.easeOutCubic),
+       child: widget.child,
+-      // Không dùng mờ dần: Opacity làm lớp kính chớp lên khi hiện xong.
+-      builder: (_, t, child) => Transform.translate(
+-        offset: Offset(0, 36 * (1 - t)),
+-        child: Transform.scale(scale: 0.94 + 0.06 * t, child: child),
+-      ),
++      builder: (_, t, child) =>
++          Transform.translate(offset: Offset(0, 16 * (1 - t)), child: child),
+     );
+   }
+ }
+@@ -567,7 +602,7 @@ class _Bar extends StatelessWidget {
+       tween: Tween(begin: 0, end: value),
+       duration: MediaQuery.disableAnimationsOf(context)
+           ? Duration.zero
+-          : const Duration(milliseconds: 900),
++          : const Duration(milliseconds: 500),
+       curve: Curves.easeOutCubic,
+       builder: (_, v, _) => LinearProgressIndicator(
+         value: v,
+@@ -593,6 +628,10 @@ class _ContinueCard extends ConsumerWidget {
+     final progress = _progress(story);
+     final cover = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
+     final largeText = MediaQuery.textScalerOf(context).scale(14) > 20;
++    final tint = cover == null
++        ? null
++        : ref.watch(coverSchemeProvider((cover, Theme.of(context).brightness))).valueOrNull;
++    final button = tint?.primary ?? p.accent;
+     return _Glass(
+       strong: true,
+       radius: 22,
+@@ -640,16 +679,17 @@ class _ContinueCard extends ConsumerWidget {
+                     const SizedBox(height: 8),
+                     DecoratedBox(
+                       decoration: BoxDecoration(
+-                        gradient: LinearGradient(colors: [p.accent2, p.accent]),
++                        gradient: LinearGradient(colors: [tint?.primary ?? p.accent2, button]),
+                         borderRadius: BorderRadius.circular(14),
+                       ),
+                       child: FilledButton(
+                         style: FilledButton.styleFrom(
+                           backgroundColor: Colors.transparent,
+                           shadowColor: Colors.transparent,
+-                          foregroundColor: Theme.of(context).brightness == Brightness.dark
+-                              ? p.page
+-                              : Colors.white,
++                          foregroundColor: tint?.onPrimary ??
++                              (Theme.of(context).brightness == Brightness.dark
++                                  ? p.page
++                                  : Colors.white),
+                           minimumSize: const Size(0, 44),
+                           padding: const EdgeInsets.symmetric(horizontal: 12),
+                           shape:
+diff --git a/apps/mobile/lib/presentation/library/add_story_sheet.dart b/apps/mobile/lib/presentation/library/add_story_sheet.dart
+index 5b43e7a..84e921c 100644
+--- a/apps/mobile/lib/presentation/library/add_story_sheet.dart
++++ b/apps/mobile/lib/presentation/library/add_story_sheet.dart
+@@ -4,37 +4,54 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import '../../core/di/providers.dart';
+ import '../../domain/models/enums.dart';
+ import '../../domain/models/story.dart';
++import '../../domain/services/anilist_service.dart';
+ import '../incoming/incoming_url.dart';
+ import '../reading/online_search_screen.dart';
++import '../theme.dart';
+ 
+-class AddStorySheet extends ConsumerStatefulWidget {
+-  const AddStorySheet({super.key, this.prefillUrl, this.prefillTitle});
++/// Trang thêm truyện trượt từ dưới lên.
++Route<void> addStoryRoute({String? url, String? title}) => PageRouteBuilder<void>(
++      pageBuilder: (_, _, _) => AddStoryScreen(prefillUrl: url, prefillTitle: title),
++      transitionsBuilder: (_, a, _, child) => SlideTransition(
++        position: Tween(begin: const Offset(0, 1), end: Offset.zero)
++            .animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
++        child: child,
++      ),
++    );
++
++Future<void> openAddStoryFromIncoming(BuildContext context, IncomingUrl incoming) =>
++    Navigator.of(context).push(addStoryRoute(url: incoming.url, title: incoming.title));
++
++class AddStoryScreen extends ConsumerStatefulWidget {
++  const AddStoryScreen({super.key, this.prefillUrl, this.prefillTitle});
+ 
+   final String? prefillUrl;
+   final String? prefillTitle;
+ 
+   @override
+-  ConsumerState<AddStorySheet> createState() => _AddStorySheetState();
++  ConsumerState<AddStoryScreen> createState() => _AddStoryScreenState();
+ }
+ 
+-class _AddStorySheetState extends ConsumerState<AddStorySheet> {
++class _AddStoryScreenState extends ConsumerState<AddStoryScreen> {
+   final _title = TextEditingController();
+   final _url = TextEditingController();
+   final _author = TextEditingController();
+   final _chapter = TextEditingController();
+-  final _total = TextEditingController();
++  final _total = TextEditingController(); // chỉ đọc, lấy từ thư viện hoặc AniList
+   StoryStatus _status = StoryStatus.planToRead;
+   String? _hint;
+-  // Set by _parseUrl() when the URL/title matches something already in the
+-  // library, so _save() updates that story's chapter instead of creating a
+-  // duplicate entry every time a chapter link gets shared back to the app.
+   Story? _matchedStory;
++  Set<int> _filled = {}; // ô vừa được tự điền
++  bool _searching = false;
++  bool _dirty = false;
++  bool _saving = false;
+ 
+   @override
+   void initState() {
+     super.initState();
+     _url.text = widget.prefillUrl ?? '';
+     _title.text = widget.prefillTitle ?? '';
++    if (_url.text.isNotEmpty || _title.text.isNotEmpty) _dirty = true;
+     if (_url.text.isNotEmpty) {
+       WidgetsBinding.instance.addPostFrameCallback((_) => _parseUrl());
+     }
+@@ -42,15 +59,13 @@ class _AddStorySheetState extends ConsumerState<AddStorySheet> {
+ 
+   @override
+   void dispose() {
+-    _title.dispose();
+-    _url.dispose();
+-    _author.dispose();
+-    _chapter.dispose();
+-    _total.dispose();
++    for (final c in [_title, _url, _author, _chapter, _total]) {
++      c.dispose();
++    }
+     super.dispose();
+   }
+ 
+-  Future<Story?> _findExistingStory(String rawUrl, String? detectedTitle) async {
++    Future<Story?> _findExistingStory(String rawUrl, String? detectedTitle) async {
+     final repo = ref.read(storyRepositoryProvider);
+     final byUrl = await repo.findBySourceUrl(rawUrl);
+     if (byUrl != null) return byUrl;
+@@ -67,6 +82,7 @@ class _AddStorySheetState extends ConsumerState<AddStorySheet> {
+   Future<void> _parseUrl() async {
+     final raw = _url.text.trim();
+     if (raw.isEmpty) return;
++    final before = [_title.text, _chapter.text, _total.text, _author.text];
+     try {
+       final importer = ref.read(urlImportServiceProvider);
+       final result = importer.import(rawUrl: raw, pageTitle: _title.text.trim().isEmpty ? null : _title.text);
+@@ -79,6 +95,8 @@ class _AddStorySheetState extends ConsumerState<AddStorySheet> {
+           // detection only fills in the parts it's confident about below.
+           _title.text = existing.title;
+           _chapter.text = '${existing.lastReadChapter ?? existing.currentChapter ?? ''}';
++          _author.text = existing.author ?? _author.text;
++          _total.text = '${existing.totalChapters ?? ''}';
+         } else if ((result.metadata.title ?? '').isNotEmpty && _title.text.isEmpty) {
+           _title.text = result.metadata.title!;
+         }
+@@ -86,6 +104,11 @@ class _AddStorySheetState extends ConsumerState<AddStorySheet> {
+           _chapter.text = '${result.detection.chapter}';
+         }
+         _status = StoryStatus.reading;
++        final after = [_title.text, _chapter.text, _total.text, _author.text];
++        _filled = {
++          for (var i = 0; i < after.length; i++)
++            if (after[i] != before[i]) i,
++        };
+         final chapterInfo = result.needsChapterConfirmation
+             ? 'Bạn đang đọc chapter nào? (độ tin cậy ${(result.detection.confidence * 100).round()}%)'
+             : 'Nhận diện chapter ${result.detection.chapter} từ ${result.detection.source}.';
+@@ -93,143 +116,217 @@ class _AddStorySheetState extends ConsumerState<AddStorySheet> {
+             ? 'Đã có "${existing.title}" trong thư viện — lưu sẽ CẬP NHẬT bộ này, không tạo mới.\n$chapterInfo'
+             : chapterInfo;
+       });
++      await _lookupTotal();
+     } catch (e) {
+-      setState(() => _hint = 'Không parse được URL. Vẫn có thể lưu thủ công.');
++      if (mounted) {
++        setState(() => _hint = 'Không nhận diện được URL này. Kiểm tra lại link hoặc nhập tay.');
++      }
+     }
+   }
+ 
+-  Future<void> _save() async {
++  /// Chỉ nhận số của truyện trùng đúng tên; không đoán.
++  Future<void> _lookupTotal() async {
+     final title = _title.text.trim();
+-    if (title.isEmpty) return;
+-    final rawUrl = _url.text.trim();
+-
+-    if (_matchedStory != null && rawUrl.isNotEmpty) {
+-      // Rebuild the import result bound to the matched story so
+-      // applyUrlImport() updates it in place instead of creating a
+-      // duplicate entry.
+-      final importer = ref.read(urlImportServiceProvider);
+-      final result = importer.import(rawUrl: rawUrl, pageTitle: title, matched: _matchedStory);
+-      await ref.read(libraryControllerProvider.notifier).applyUrlImport(
+-            result: result,
+-            title: title,
+-            chapter: int.tryParse(_chapter.text),
+-            status: _status,
+-          );
+-    } else {
+-      await ref.read(libraryControllerProvider.notifier).createManual(
+-            title: title,
+-            author: _author.text,
+-            currentChapter: int.tryParse(_chapter.text),
+-            totalChapters: int.tryParse(_total.text),
+-            status: _status,
+-            sourceUrl: rawUrl.isEmpty ? null : rawUrl,
+-          );
+-    }
+-    if (mounted) Navigator.pop(context);
++    if (title.isEmpty || _total.text.isNotEmpty || !mounted) return;
++    setState(() => _searching = true);
++    int? total;
++    try {
++      total = await ref.read(aniListServiceProvider).findTotalChapters(title);
++    } catch (_) {}
++    if (!mounted) return;
++    setState(() {
++      _searching = false;
++      if (total != null && _title.text.trim() == title) _total.text = '$total';
++    });
+   }
+ 
+-  /// Lưu truyện (chưa cần link) rồi mở màn tìm bản đọc online cho đúng bộ này.
+-  Future<void> _saveAndSearch() async {
++  Future<Story?> _persist() async {
+     final title = _title.text.trim();
+     if (title.isEmpty) {
+-      setState(() => _hint = 'Nhập tên truyện trước khi tìm trên web.');
+-      return;
++      setState(() => _hint = 'Nhập tên truyện trước khi lưu.');
++      return null;
+     }
+-    final story = _matchedStory ??
+-        await ref.read(libraryControllerProvider.notifier).createManual(
+-              title: title,
+-              author: _author.text,
+-              currentChapter: int.tryParse(_chapter.text),
+-              totalChapters: int.tryParse(_total.text),
+-              status: _status,
+-            );
++    final url = _url.text.trim();
++    final library = ref.read(libraryControllerProvider.notifier);
++    final old = _matchedStory;
++    if (old == null) {
++      return library.createManual(
++        title: title,
++        author: _author.text,
++        currentChapter: int.tryParse(_chapter.text),
++        totalChapters: int.tryParse(_total.text),
++        status: _status,
++        sourceUrl: url.isEmpty ? null : url,
++      );
++    }
++    // Truyện đã có: cập nhật đúng bản ghi đó, kể cả khi ô URL bị xoá.
++    final chapter = int.tryParse(_chapter.text);
++    final updated = old.copyWith(
++      title: title,
++      author: _author.text.trim().isEmpty ? old.author : _author.text.trim(),
++      currentChapter: chapter ?? old.currentChapter,
++      lastReadChapter: chapter ?? old.lastReadChapter,
++      totalChapters: int.tryParse(_total.text) ?? old.totalChapters,
++      status: _status,
++      sourceUrl: url.isEmpty ? old.sourceUrl : url,
++      sourceWebsite: url.isEmpty ? old.sourceWebsite : Uri.tryParse(url)?.host,
++    );
++    await library.save(updated);
++    return updated;
++  }
++
++  Future<void> _save({bool search = false}) async {
++    if (_saving) return;
++    setState(() => _saving = true);
++    final story = await _persist();
+     if (!mounted) return;
+-    final rootNav = Navigator.of(context, rootNavigator: true);
+-    Navigator.pop(context);
+-    await rootNav.push(MaterialPageRoute<void>(builder: (_) => OnlineSearchScreen(story: story)));
++    setState(() => _saving = false);
++    if (story == null) return;
++    setState(() => _dirty = false);
++    final navigator = Navigator.of(context);
++    ref.read(shellTabIndexProvider.notifier).state = 1;
++    navigator.popUntil((r) => r.isFirst);
++    if (search) {
++      navigator.push(MaterialPageRoute<void>(builder: (_) => OnlineSearchScreen(story: story)));
++    }
++  }
++
++  Future<void> _confirmLeave() async {
++    final leave = await showDialog<bool>(
++      context: context,
++      builder: (ctx) => AlertDialog(
++        title: const Text('Rời trang?'),
++        content: const Text('Thông tin chưa lưu sẽ mất.'),
++        actions: [
++          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Sửa tiếp')),
++          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Rời trang')),
++        ],
++      ),
++    );
++    if (leave == true && mounted) Navigator.of(context).pop();
++  }
++
++  Widget _card(String title, List<Widget> children) => Card(
++        margin: const EdgeInsets.only(bottom: 16),
++        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
++        child: Padding(
++          padding: const EdgeInsets.all(16),
++          child: Column(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
++              for (final c in children) ...[const SizedBox(height: 12), c],
++            ],
++          ),
++        ),
++      );
++
++  Widget _field(TextEditingController c, String label,
++      {int? index, bool number = false, bool locked = false, String? hint}) {
++    final filled = index != null && _filled.contains(index);
++    return TextField(
++      controller: c,
++      readOnly: locked,
++      keyboardType: number ? TextInputType.number : null,
++      onChanged: (_) => setState(() {
++        _dirty = true;
++        _filled.remove(index);
++      }),
++      decoration: InputDecoration(
++        labelText: label,
++        hintText: hint,
++        floatingLabelBehavior: hint == null ? null : FloatingLabelBehavior.always,
++        filled: filled || locked,
++        fillColor: filled ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.16) : null,
++        suffixIcon: locked ? const Icon(Icons.lock_outline, size: 18) : null,
++        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
++      ),
++    );
+   }
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+-    return Padding(
+-      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottom),
+-      child: SingleChildScrollView(
+-        child: Column(
+-          crossAxisAlignment: CrossAxisAlignment.stretch,
+-          mainAxisSize: MainAxisSize.min,
++    final scheme = Theme.of(context).colorScheme;
++    return PopScope(
++      canPop: !_dirty,
++      onPopInvokedWithResult: (didPop, _) {
++        if (!didPop) _confirmLeave();
++      },
++      child: Scaffold(
++        appBar: AppBar(title: const Text('Thêm truyện')),
++        body: ListView(
++          padding: const EdgeInsets.all(16),
+           children: [
+-            Text('Thêm truyện', style: Theme.of(context).textTheme.titleLarge),
+-            const SizedBox(height: 12),
+-            TextField(
+-              controller: _url,
+-              decoration: const InputDecoration(
+-                labelText: 'Dán URL (tùy chọn)',
+-                border: OutlineInputBorder(),
++            _card('Nguồn truyện', [
++              _field(_url, 'Dán URL (tùy chọn)'),
++              OutlinedButton(onPressed: _parseUrl, child: const Text('Nhận diện từ URL')),
++              if (_matchedStory != null)
++                const Chip(avatar: Icon(Icons.info_outline), label: Text('Truyện đã tồn tại')),
++              if (_hint != null) Text(_hint!),
++            ]),
++            _card('Thông tin cơ bản', [
++              _field(_title, 'Tên truyện', index: 0),
++              _field(_author, 'Tác giả', index: 3),
++            ]),
++            _card('Tiến độ đọc', [
++              _field(_chapter, 'Chap hiện tại', index: 1, number: true),
++              _field(_total, 'Tổng số chap',
++                  index: 2,
++                  locked: true,
++                  hint: _searching ? 'Đang tìm...' : 'Chưa xác định'),
++              TextButton.icon(
++                onPressed: _searching ? null : _lookupTotal,
++                icon: const Icon(Icons.search),
++                label: const Text('Tìm tổng số chap'),
+               ),
+-              onSubmitted: (_) => _parseUrl(),
+-            ),
+-            const SizedBox(height: 8),
+-            OutlinedButton(onPressed: _parseUrl, child: const Text('Nhận diện từ URL')),
+-            if (_hint != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_hint!)),
+-            const SizedBox(height: 12),
+-            TextField(
+-              controller: _title,
+-              decoration: const InputDecoration(labelText: 'Tên truyện', border: OutlineInputBorder()),
+-            ),
+-            const SizedBox(height: 12),
+-            TextField(
+-              controller: _author,
+-              decoration: const InputDecoration(labelText: 'Tác giả', border: OutlineInputBorder()),
+-            ),
+-            const SizedBox(height: 12),
+-            Row(
++              Wrap(spacing: 8, children: [
++                for (final s in StoryStatus.values)
++                  ChoiceChip(
++                    label: Text(s.label),
++                    selected: _status == s,
++                    onSelected: (_) => setState(() {
++                      _status = s;
++                      _dirty = true;
++                    }),
++                  ),
++              ]),
++            ]),
++          ],
++        ),
++        // Luôn nhìn thấy, và đẩy lên trên bàn phím.
++        bottomNavigationBar: SafeArea(
++          child: Padding(
++            padding: EdgeInsets.fromLTRB(16, 8, 16, 8 + MediaQuery.viewInsetsOf(context).bottom),
++            child: Column(
++              mainAxisSize: MainAxisSize.min,
++              crossAxisAlignment: CrossAxisAlignment.stretch,
+               children: [
+-                Expanded(
+-                  child: TextField(
+-                    controller: _chapter,
+-                    keyboardType: TextInputType.number,
+-                    decoration: const InputDecoration(labelText: 'Chapter hiện tại', border: OutlineInputBorder()),
++                DecoratedBox(
++                  decoration: BoxDecoration(
++                    gradient: const LinearGradient(colors: [Brand.violet, Color(0xFF2F7BEA)]),
++                    borderRadius: BorderRadius.circular(16),
+                   ),
+-                ),
+-                const SizedBox(width: 8),
+-                Expanded(
+-                  child: TextField(
+-                    controller: _total,
+-                    keyboardType: TextInputType.number,
+-                    decoration: const InputDecoration(labelText: 'Tổng chapter', border: OutlineInputBorder()),
++                  child: FilledButton(
++                    style: FilledButton.styleFrom(
++                      backgroundColor: Colors.transparent,
++                      shadowColor: Colors.transparent,
++                      foregroundColor: Colors.white,
++                      minimumSize: const Size.fromHeight(52),
++                    ),
++                    onPressed: _saving ? null : _save,
++                    child: const Text('Lưu'),
+                   ),
+                 ),
++                TextButton.icon(
++                  onPressed: _saving ? null : () => _save(search: true),
++                  icon: Icon(Icons.travel_explore, color: scheme.primary),
++                  label: const Text('Lưu và tìm trên web'),
++                ),
+               ],
+             ),
+-            const SizedBox(height: 12),
+-            DropdownButtonFormField<StoryStatus>(
+-              initialValue: _status,
+-              items: StoryStatus.values
+-                  .map((s) => DropdownMenuItem(value: s, child: Text(s.label)))
+-                  .toList(),
+-              onChanged: (v) => setState(() => _status = v ?? _status),
+-              decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Trạng thái'),
+-            ),
+-            const SizedBox(height: 16),
+-            FilledButton(onPressed: _save, child: const Text('Lưu')),
+-            const SizedBox(height: 8),
+-            OutlinedButton.icon(
+-              onPressed: _saveAndSearch,
+-              icon: const Icon(Icons.travel_explore),
+-              label: const Text('Lưu và tìm bản đọc trên web'),
+           ),
+-          ],
+         ),
+       ),
+     );
+   }
+ }
+-
+-Future<void> openAddStoryFromIncoming(BuildContext context, IncomingUrl incoming) {
+-  return showModalBottomSheet<void>(
+-    context: context,
+-    isScrollControlled: true,
+-    builder: (_) => AddStorySheet(prefillUrl: incoming.url, prefillTitle: incoming.title),
+-  );
+-}
+\ No newline at end of file
+diff --git a/apps/mobile/lib/presentation/library/catalog_screen.dart b/apps/mobile/lib/presentation/library/catalog_screen.dart
+new file mode 100644
+index 0000000..162caad
+--- /dev/null
++++ b/apps/mobile/lib/presentation/library/catalog_screen.dart
+@@ -0,0 +1,250 @@
++import 'package:cached_network_image/cached_network_image.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../../application/notion_sync_controller.dart';
++import '../../core/di/providers.dart';
++import '../../domain/models/enums.dart';
++import '../../domain/models/story.dart';
++import '../../domain/notion/notion_models.dart';
++import '../../domain/services/catalog_service.dart';
++import '../../domain/services/notion_push_service.dart';
++import '../reading/online_search_screen.dart';
++import '../reading/open_reading_tab.dart';
++import '../widgets/cover_art.dart';
++
++final _catalogProvider = FutureProvider.autoDispose((ref) => fetchCatalog());
++
++String _key(String s) => s.toLowerCase().replaceAll(RegExp(r'[\s\p{P}\p{S}]', unicode: true), '');
++
++/// Tìm trong danh mục chung, thêm vào thư viện (và Notion riêng), rồi gắn link.
++class CatalogScreen extends ConsumerStatefulWidget {
++  const CatalogScreen({super.key});
++
++  @override
++  ConsumerState<CatalogScreen> createState() => _CatalogScreenState();
++}
++
++class _CatalogScreenState extends ConsumerState<CatalogScreen> {
++  String _query = '';
++  bool _adding = false;
++
++  void _say(String text) =>
++      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
++
++  Future<void> _add(CatalogItem item) async {
++    if (_adding) return;
++    setState(() => _adding = true);
++    try {
++      final all = await ref.read(storyRepositoryProvider).getAll();
++      var story = all.where((s) => _key(s.title) == _key(item.title)).firstOrNull;
++      story ??= await ref.read(libraryControllerProvider.notifier).createManual(
++            title: item.title,
++            author: item.author,
++            totalChapters: item.chapters,
++            status: StoryStatus.reading,
++            sourceUrl: item.url,
++          );
++      story = await _copyToMyNotion(story);
++      if (!mounted) return;
++      // Có link thì đọc luôn, chưa có thì hỏi link rồi mới đọc.
++      if ((story.sourceUrl ?? '').isEmpty) {
++        await _askLink(story);
++      } else {
++        await openReadingTab(context, story);
++      }
++    } catch (e) {
++      if (mounted) _say('Chưa thêm được: $e');
++    }
++    if (mounted) setState(() => _adding = false);
++  }
++
++  /// Đã đăng nhập Notion mà chưa có database thì tạo một cái trống.
++  Future<NotionConfig> _ensureDatabase() async {
++    final store = ref.read(notionConfigStoreProvider);
++    var config = await store.load();
++    if ((config.token ?? '').isEmpty || config.isConfigured) return config;
++    final database = await ref.read(notionServiceProvider).createLibraryDatabase(
++        token: config.token!);
++    await ref.read(notionSyncControllerProvider.notifier).selectDatabase(database);
++    config = await store.load();
++    return config;
++  }
++
++  Future<void> _createNow() async {
++    setState(() => _adding = true);
++    try {
++      await _ensureDatabase();
++      if (mounted) _say('Đã tạo database "Truyện của tôi" trong Notion.');
++    } catch (e) {
++      if (mounted) _say('Chưa tạo được database: $e');
++    }
++    if (mounted) setState(() => _adding = false);
++  }
++
++  /// Chép bộ này sang database Notion của người dùng, nếu đã kết nối.
++  Future<Story> _copyToMyNotion(Story story) async {
++    if ((story.notionPageId ?? '').isNotEmpty) return story;
++    try {
++      final config = await _ensureDatabase();
++      if (!config.isConfigured) return story;
++      final api = ref.read(notionServiceProvider);
++      final titleProp = config.fieldMapping.titleProp;
++      // Đã có dòng trùng tên thì dùng lại, không tạo đôi.
++      final rows = await api.queryDatabase(token: config.token!, databaseId: config.databaseId!);
++      final old = rows.where((r) => _key(r.text(titleProp) ?? '') == _key(story.title));
++      final pageId = old.isNotEmpty
++          ? old.first.pageId
++          : await api.createPage(
++              token: config.token!,
++              databaseId: config.databaseId!,
++              properties: {
++                titleProp: {
++                  'title': [
++                    {
++                      'text': {'content': story.title},
++                    },
++                  ],
++                },
++              },
++            );
++      final linked = story.copyWith(notionPageId: pageId);
++      await ref.read(libraryControllerProvider.notifier).save(linked);
++      await _push(config, linked);
++      return linked;
++    } catch (e) {
++      if (mounted) _say('Đã thêm vào máy, chưa chép sang Notion: $e');
++      return story;
++    }
++  }
++
++  /// Đẩy chapter, trạng thái, link lên dòng Notion của người dùng.
++  Future<void> _push(NotionConfig config, Story story) async {
++    if (!config.isConfigured) return;
++    final api = ref.read(notionServiceProvider);
++    var full = config;
++    if (full.propertyTypes.isEmpty) {
++      full = full.copyWith(
++          propertyTypes: await api.retrievePropertyTypes(
++              token: full.token!, databaseId: full.databaseId!));
++    }
++    await NotionPushService(api).pushStory(config: full, story: story);
++  }
++
++  Future<void> _askLink(Story story) async {
++    var link = story.sourceUrl ?? '';
++    final choice = await showDialog<String>(
++      context: context,
++      builder: (ctx) => AlertDialog(
++        scrollable: true,
++        title: Text('Đã thêm "${story.title}"'),
++        content: TextFormField(
++          initialValue: link,
++          keyboardType: TextInputType.url,
++          decoration: const InputDecoration(labelText: 'Dán link đọc (nếu có)'),
++          onChanged: (v) => link = v,
++        ),
++        actions: [
++          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Để sau')),
++          TextButton(onPressed: () => Navigator.pop(ctx, 'search'), child: const Text('Tự tìm')),
++          FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Lưu link')),
++        ],
++      ),
++    );
++    if (!mounted) return;
++    if (choice == 'search') {
++      // Màn tìm online tự lưu link khi người dùng chọn kết quả.
++      await Navigator.of(context)
++          .push(MaterialPageRoute<void>(builder: (_) => OnlineSearchScreen(story: story)));
++    } else if (choice == 'save') {
++      final uri = Uri.tryParse(link.trim());
++      if (uri == null || !uri.scheme.startsWith('http')) {
++        _say('Link phải bắt đầu bằng http hoặc https.');
++        return;
++      }
++      final updated = story.copyWith(sourceUrl: uri.toString(), sourceWebsite: uri.host);
++      await ref.read(libraryControllerProvider.notifier).save(updated);
++      await _push(await ref.read(notionConfigStoreProvider).load(), updated);
++      if (mounted) await openReadingTab(context, updated);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final catalog = ref.watch(_catalogProvider);
++    final notion = ref.watch(notionSyncControllerProvider).config;
++    final signedIn = (notion.token ?? '').isNotEmpty;
++    return Scaffold(
++      appBar: AppBar(
++        title: const Text('Danh mục truyện'),
++        bottom: _adding
++            ? const PreferredSize(
++                preferredSize: Size.fromHeight(4), child: LinearProgressIndicator())
++            : null,
++      ),
++      body: catalog.when(
++        loading: () => const Center(child: CircularProgressIndicator()),
++        error: (e, _) => Center(
++          child: TextButton(
++            onPressed: () => ref.invalidate(_catalogProvider),
++            child: Text('$e\nThử lại', textAlign: TextAlign.center),
++          ),
++        ),
++        data: (items) {
++          final q = _key(_query);
++          final found = [
++            for (final i in items)
++              if (_key('${i.title}${i.author ?? ''}').contains(q)) i,
++          ];
++          return Column(
++            children: [
++              if (!signedIn || !notion.isConfigured)
++                ListTile(
++                  leading: const Icon(Icons.cloud_outlined),
++                  title: Text(signedIn
++                      ? 'Tạo database trống trong Notion của bạn'
++                      : 'Kết nối Notion để có danh sách riêng (không bắt buộc)'),
++                  trailing: const Icon(Icons.chevron_right),
++                  onTap: _adding
++                      ? null
++                      : signedIn
++                          ? _createNow
++                          : ref.read(notionSyncControllerProvider.notifier).startConnect,
++                ),
++              Padding(
++                padding: const EdgeInsets.all(12),
++                child: TextField(
++                  decoration: const InputDecoration(
++                      prefixIcon: Icon(Icons.search), hintText: 'Tìm tên truyện, tác giả'),
++                  onChanged: (v) => setState(() => _query = v),
++                ),
++              ),
++              Expanded(
++                child: found.isEmpty
++                    ? const Center(child: Text('Không có bộ nào khớp.'))
++                    : ListView.builder(
++                        itemCount: found.length,
++                        itemBuilder: (_, i) {
++                          final item = found[i];
++                          return ListTile(
++                            leading: SizedBox(
++                              width: 40,
++                              child: item.cover == null
++                                  ? CoverArt(seed: item.title)
++                                  : CachedNetworkImage(imageUrl: item.cover!, fit: BoxFit.cover),
++                            ),
++                            title: Text(item.title),
++                            subtitle: Text(item.genres.take(3).join(', ')),
++                            trailing: const Icon(Icons.add),
++                            onTap: () => _add(item),
++                          );
++                        },
++                      ),
++              ),
++            ],
++          );
++        },
++      ),
++    );
++  }
++}
+diff --git a/apps/mobile/lib/presentation/library/library_filter.dart b/apps/mobile/lib/presentation/library/library_filter.dart
+new file mode 100644
+index 0000000..ba2cdad
+--- /dev/null
++++ b/apps/mobile/lib/presentation/library/library_filter.dart
+@@ -0,0 +1,156 @@
++import 'package:flutter/material.dart';
++
++import '../../domain/models/enums.dart';
++import '../../domain/models/story.dart';
++
++enum LibrarySort {
++  defaultOrder('Mặc định'),
++  recent('Đọc gần nhất'),
++  highestChapter('Chap cao nhất'),
++  longestUnread('Lâu chưa đọc');
++
++  const LibrarySort(this.label);
++  final String label;
++}
++
++/// Bộ lọc của Thư viện, giữ nguyên quy tắc lọc và sắp xếp cũ.
++class LibraryFilter {
++  StoryStatus? status;
++  String? notion;
++  final tags = <String>{}; // truyện phải có TẤT CẢ tag đã chọn
++  bool favorite = false;
++  LibrarySort sort = LibrarySort.defaultOrder;
++
++  int get count =>
++      (status != null ? 1 : 0) +
++      (notion != null ? 1 : 0) +
++      tags.length +
++      (favorite ? 1 : 0) +
++      (sort != LibrarySort.defaultOrder ? 1 : 0);
++
++  void clear() {
++    status = null;
++    notion = null;
++    tags.clear();
++    favorite = false;
++    sort = LibrarySort.defaultOrder;
++  }
++
++  List<Story> apply(List<Story> stories, String query) {
++    final q = query.trim().toLowerCase();
++    bool has(String? text) => (text ?? '').toLowerCase().contains(q);
++    final list = stories
++        .where((s) =>
++            (notion == null || s.customStatusLabel == notion) &&
++            (status == null || s.status == status) &&
++            (q.isEmpty || has(s.title) || has(s.author) || has(s.customStatusLabel)) &&
++            (!favorite || s.favorite) &&
++            tags.every(s.tags.contains))
++        .toList();
++    int chap(Story s) => s.lastReadChapter ?? s.currentChapter ?? 0;
++    // Truyện chưa đọc bao giờ luôn xếp cuối.
++    int byRead(Story a, Story b, int direction) {
++      final x = a.lastReadAt, y = b.lastReadAt;
++      if (x == null || y == null) return x == y ? 0 : (x == null ? 1 : -1);
++      return direction * x.compareTo(y);
++    }
++
++    switch (sort) {
++      case LibrarySort.defaultOrder:
++        break;
++      case LibrarySort.recent:
++        list.sort((a, b) => a.lastReadAt == null && b.lastReadAt == null
++            ? b.updatedAt.compareTo(a.updatedAt)
++            : byRead(a, b, -1));
++      case LibrarySort.highestChapter:
++        list.sort((a, b) => chap(b).compareTo(chap(a)));
++      case LibrarySort.longestUnread:
++        list.sort((a, b) => byRead(a, b, 1));
++    }
++    return list;
++  }
++}
++
++Future<void> showLibraryFilterSheet(
++  BuildContext context, {
++  required LibraryFilter filter,
++  required List<Story> stories,
++  required VoidCallback onChanged,
++}) {
++  final labels = {
++    for (final s in stories)
++      if ((s.customStatusLabel ?? '').trim().isNotEmpty) s.customStatusLabel!.trim(),
++  }.toList()
++    ..sort();
++  final counts = <String, int>{};
++  for (final t in stories.expand((s) => s.tags)) {
++    if (t.trim().isNotEmpty) counts[t] = (counts[t] ?? 0) + 1;
++  }
++  final tags = counts.keys.toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!));
++
++  return showModalBottomSheet<void>(
++    context: context,
++    isScrollControlled: true,
++    showDragHandle: true,
++    builder: (context) => StatefulBuilder(
++      builder: (context, setSheet) {
++        void change(VoidCallback f) {
++          setSheet(f);
++          onChanged();
++        }
++
++        Widget group(String title, List<Widget> chips) => Padding(
++              padding: const EdgeInsets.only(bottom: 16),
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
++                  const SizedBox(height: 8),
++                  Wrap(spacing: 8, runSpacing: 4, children: chips),
++                ],
++              ),
++            );
++        Widget chip(String label, bool on, VoidCallback f) =>
++            FilterChip(label: Text(label), selected: on, onSelected: (_) => change(f));
++
++        return ConstrainedBox(
++          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
++          child: SingleChildScrollView(
++            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.stretch,
++              children: [
++                group('Trạng thái truyện', [
++                  chip('Tất cả', filter.status == null, () => filter.status = null),
++                  for (final s in StoryStatus.values)
++                    chip(s.label, filter.status == s, () => filter.status = s),
++                ]),
++                if (labels.isNotEmpty)
++                  group('Nhãn Notion', [
++                    chip('Mọi nhãn', filter.notion == null, () => filter.notion = null),
++                    for (final l in labels)
++                      chip(l, filter.notion == l, () => filter.notion = l),
++                  ]),
++                if (tags.isNotEmpty)
++                  group('Tags', [
++                    for (final t in tags)
++                      chip('#$t', filter.tags.contains(t),
++                          () => filter.tags.remove(t) ? null : filter.tags.add(t)),
++                  ]),
++                group('Yêu thích', [
++                  chip('Chỉ truyện yêu thích', filter.favorite,
++                      () => filter.favorite = !filter.favorite),
++                ]),
++                group('Sắp xếp', [
++                  for (final s in LibrarySort.values)
++                    chip(s.label, filter.sort == s, () => filter.sort = s),
++                ]),
++                TextButton(onPressed: () => change(filter.clear), child: const Text('Xóa bộ lọc')),
++              ],
++            ),
++          ),
++        );
++      },
++    ),
++  );
++}
+diff --git a/apps/mobile/lib/presentation/library/library_screen.dart b/apps/mobile/lib/presentation/library/library_screen.dart
+index 161ae3d..c387c68 100644
+--- a/apps/mobile/lib/presentation/library/library_screen.dart
++++ b/apps/mobile/lib/presentation/library/library_screen.dart
+@@ -7,20 +7,15 @@ import '../../core/di/providers.dart';
+ import '../../domain/models/enums.dart';
+ import '../../domain/models/story.dart';
+ import '../reading/open_reading_tab.dart';
++import '../widgets/readscape_loading.dart';
+ import '../widgets/story_tile.dart';
+ import 'add_story_sheet.dart';
++import 'catalog_screen.dart';
+ import 'cover_repair_dialog.dart';
++import 'library_filter.dart';
+ import 'story_detail_screen.dart';
+ 
+-enum _LibrarySort {
+-  defaultOrder('Mặc định'),
+-  recent('Đọc gần nhất'),
+-  highestChapter('Chap cao nhất'),
+-  longestUnread('Lâu chưa đọc');
+-
+-  const _LibrarySort(this.label);
+-  final String label;
+-}
++const _batch = 20;
+ 
+ class LibraryScreen extends ConsumerStatefulWidget {
+   const LibraryScreen({super.key});
+@@ -30,43 +25,13 @@ class LibraryScreen extends ConsumerStatefulWidget {
+ }
+ 
+ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+-  String? _notionFilter;
+-  StoryStatus? _statusFilter;
++  final _filter = LibraryFilter();
+   String _query = '';
+   bool _syncing = false;
+-  _LibrarySort _sort = _LibrarySort.defaultOrder;
+-  bool _onlyFavorite = false;
+-  final _tagFilter = <String>{}; // a story must have ALL the selected tags
+-
+-  void _sortStories(List<Story> list) {
+-    int chap(Story s) => s.lastReadChapter ?? s.currentChapter ?? 0;
+-    switch (_sort) {
+-      case _LibrarySort.defaultOrder:
+-        return;
+-      case _LibrarySort.recent:
+-        // Never-read stories go last.
+-        list.sort((a, b) {
+-          final x = a.lastReadAt, y = b.lastReadAt;
+-          if (x == null && y == null) return b.updatedAt.compareTo(a.updatedAt);
+-          if (x == null) return 1;
+-          if (y == null) return -1;
+-          return y.compareTo(x);
+-        });
+-      case _LibrarySort.highestChapter:
+-        list.sort((a, b) => chap(b).compareTo(chap(a)));
+-      case _LibrarySort.longestUnread:
+-        // Oldest last-read date first; stories never read go last.
+-        list.sort((a, b) {
+-          final x = a.lastReadAt, y = b.lastReadAt;
+-          if (x == null && y == null) return 0;
+-          if (x == null) return 1;
+-          if (y == null) return -1;
+-          return x.compareTo(y);
+-        });
+-    }
+-  }
++  int _shown = _batch;
++  bool _growing = false;
+ 
+-  /// Two-way sync with Notion, then the list refreshes by itself (it watches
++    /// Two-way sync with Notion, then the list refreshes by itself (it watches
+   /// the database). Used by the app bar button and pull-to-refresh.
+   Future<void> _syncNotion() async {
+     if (_syncing) return;
+@@ -122,263 +87,187 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+     }
+   }
+ 
+-  bool _showFilters = false;
++  void _changed([VoidCallback? f]) => setState(() {
++        f?.call();
++        _shown = _batch;
++      });
+ 
+-  int get _activeFilterCount =>
+-      (_notionFilter != null ? 1 : 0) +
+-      (_onlyFavorite ? 1 : 0) +
+-      _tagFilter.length +
+-      (_sort != _LibrarySort.defaultOrder ? 1 : 0);
++  /// Gần cuối danh sách thì hiện thêm một đợt, mỗi khung hình chỉ một lần.
++  bool _onScroll(ScrollNotification n, int total) {
++    if (!_growing && _shown < total && n.metrics.extentAfter < 600) {
++      _growing = true;
++      WidgetsBinding.instance.addPostFrameCallback((_) {
++        _growing = false;
++        if (mounted) setState(() => _shown += _batch);
++      });
++    }
++    return false;
++  }
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final stories = ref.watch(storiesProvider).valueOrNull ?? const <Story>[];
+-
+-    // Built from whatever is actually in the library — nothing hard-coded —
+-    // so it reflects the user's own Notion categories, however many exist.
+-    final notionLabels = <String>{
+-      for (final s in stories)
+-        if ((s.customStatusLabel ?? '').trim().isNotEmpty) s.customStatusLabel!.trim(),
+-    }.toList()
+-      ..sort();
++    final async = ref.watch(storiesProvider);
++    final stories = async.valueOrNull ?? const <Story>[];
++    final filtered = _filter.apply(stories, _query);
++    final theme = Theme.of(context);
+ 
+-    final normalizedQuery = _query.trim().toLowerCase();
+-    final filtered = stories.where((story) {
+-      final matchesFilter = _notionFilter == null || story.customStatusLabel == _notionFilter;
+-      final matchesStatus = _statusFilter == null || story.status == _statusFilter;
+-      final matchesQuery = normalizedQuery.isEmpty ||
+-          story.title.toLowerCase().contains(normalizedQuery) ||
+-          (story.author ?? '').toLowerCase().contains(normalizedQuery) ||
+-          (story.customStatusLabel ?? '').toLowerCase().contains(normalizedQuery);
+-      final matchesFavorite = !_onlyFavorite || story.favorite;
+-      final matchesTags = _tagFilter.every(story.tags.contains);
+-      return matchesFilter && matchesStatus && matchesQuery && matchesFavorite && matchesTags;
+-    }).toList();
+-    _sortStories(filtered);
+-
+-    // Tags in the library, most used first.
+-    final tagCounts = <String, int>{};
+-    for (final s in stories) {
+-      for (final t in s.tags) {
+-        final tag = t.trim();
+-        if (tag.isNotEmpty) tagCounts[tag] = (tagCounts[tag] ?? 0) + 1;
+-      }
+-    }
+-    final allTags = tagCounts.keys.toList()
+-      ..sort((a, b) {
+-        final byCount = tagCounts[b]!.compareTo(tagCounts[a]!);
+-        return byCount != 0 ? byCount : a.compareTo(b);
+-      });
++    Widget active(String label, VoidCallback remove) => Padding(
++          padding: const EdgeInsets.only(right: 8),
++          child: InputChip(label: Text(label), onDeleted: () => _changed(remove)),
++        );
+ 
+     return Scaffold(
+       appBar: AppBar(
+         title: const Text('Thư viện'),
+         actions: [
++          IconButton(
++            tooltip: 'Danh mục truyện có sẵn',
++            onPressed: () => Navigator.of(context)
++                .push(MaterialPageRoute<void>(builder: (_) => const CatalogScreen())),
++            icon: const Icon(Icons.travel_explore),
++          ),
+           IconButton(
+             tooltip: 'Đồng bộ Notion',
+             onPressed: _syncing ? null : _syncNotion,
+             icon: _syncing
+-                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
++                ? const SizedBox(
++                    width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                 : const Icon(Icons.sync),
+           ),
+-          IconButton(
+-            icon: const Icon(Icons.image_search),
+-            tooltip: 'Tìm lại ảnh bìa (AI)',
+-            onPressed: () => showDialog<void>(
+-              context: context,
+-              builder: (_) => const CoverRepairDialog(),
+-            ),
+-          ),
+-          IconButton(
+-            icon: const Icon(Icons.open_in_browser),
+-            tooltip: 'Mở tất cả đang đọc trong Chrome',
+-            onPressed: () => _openAllReadingInChrome(context, stories),
++          PopupMenuButton<VoidCallback>(
++            onSelected: (run) => run(),
++            itemBuilder: (_) => [
++              PopupMenuItem(
++                value: () => showDialog<void>(
++                    context: context, builder: (_) => const CoverRepairDialog()),
++                child: const Text('Tìm lại ảnh bìa (AI)'),
++              ),
++              PopupMenuItem(
++                value: () => _openAllReadingInChrome(context, stories),
++                child: const Text('Mở tất cả đang đọc trong Chrome'),
++              ),
++            ],
+           ),
+         ],
+       ),
+       floatingActionButton: FloatingActionButton.extended(
+-        onPressed: () => showModalBottomSheet<void>(
+-          context: context,
+-          isScrollControlled: true,
+-          builder: (_) => const AddStorySheet(),
+-        ),
++        onPressed: () => Navigator.of(context).push(addStoryRoute()),
+         icon: const Icon(Icons.add),
+         label: const Text('Thêm truyện'),
+       ),
+       body: Column(
+         children: [
+           Padding(
+-            padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+-            child: Row(
+-        children: [
+-          Expanded(
+-            child: TextField(
+-              onChanged: (value) => setState(() => _query = value),
+-              decoration: InputDecoration(
+-                hintText: 'Tìm bộ truyện...',
+-                prefixIcon: const Icon(Icons.search),
+-                filled: true,
+-                fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+-                border: OutlineInputBorder(
+-                  borderRadius: BorderRadius.circular(99),
+-                  borderSide: BorderSide.none,
+-                ),
+-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+-              ),
+-            ),
+-          ),
+-          IconButton(
+-            tooltip: 'Bộ lọc',
+-            onPressed: () => setState(() => _showFilters = !_showFilters),
+-            icon: Badge(
+-              isLabelVisible: _activeFilterCount > 0,
+-              label: Text('$_activeFilterCount'),
+-              child: Icon(_showFilters ? Icons.expand_less : Icons.tune),
+-            ),
+-          ),
+-        ],
+-      ),
+-    ),
+-          SingleChildScrollView(
+-            scrollDirection: Axis.horizontal,
+-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+-            child: Row(
+-              children: [
+-                FilterChip(
+-                  visualDensity: VisualDensity.compact,
+-                  label: const Text('Tất cả'),
+-                  selected: _statusFilter == null,
+-                  onSelected: (_) => setState(() => _statusFilter = null),
+-                ),
+-                const SizedBox(width: 8),
+-                ...StoryStatus.values.map(
+-                  (status) => Padding(
+-                    padding: const EdgeInsets.only(right: 8),
+-                    child: FilterChip(
+-                      visualDensity: VisualDensity.compact,
+-                      label: Text(status.label),
+-                      selected: _statusFilter == status,
+-                      onSelected: (_) => setState(() => _statusFilter = status),
++            padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
++            child: Row(children: [
++              Expanded(
++                child: TextField(
++                  onChanged: (v) => _changed(() => _query = v),
++                  decoration: InputDecoration(
++                    hintText: 'Tìm bộ truyện...',
++                    prefixIcon: const Icon(Icons.search),
++                    filled: true,
++                    fillColor: theme.colorScheme.surfaceContainerHighest,
++                    border: OutlineInputBorder(
++                      borderRadius: BorderRadius.circular(16),
++                      borderSide: BorderSide.none,
+                     ),
++                    isDense: true,
+                   ),
+                 ),
+-              ],
+-            ),
+-          ),
+-          if (_showFilters && notionLabels.isNotEmpty)
+-          SingleChildScrollView(
+-            scrollDirection: Axis.horizontal,
+-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+-            child: Row(
+-              children: [
+-                FilterChip(
+-                  label: const Text('Mọi nhãn'),
+-                  selected: _notionFilter == null,
+-                  onSelected: (_) => setState(() => _notionFilter = null),
+-                ),
+-                const SizedBox(width: 8),
+-                ...notionLabels.map(
+-                  (label) => Padding(
+-                    padding: const EdgeInsets.only(right: 8),
+-                    child: FilterChip(
+-                      label: Text(label),
+-                      selected: _notionFilter == label,
+-                      onSelected: (_) => setState(() => _notionFilter = label),
+-                    ),
+-                  ),
++              ),
++              IconButton(
++                tooltip: 'Bộ lọc',
++                onPressed: () => showLibraryFilterSheet(context,
++                    filter: _filter, stories: stories, onChanged: _changed),
++                icon: Badge(
++                  isLabelVisible: _filter.count > 0,
++                  label: Text('${_filter.count}'),
++                  child: const Icon(Icons.tune),
+                 ),
+-              ],
+-            ),
++              ),
++            ]),
+           ),
+-          if (_showFilters)
+-          SingleChildScrollView(
+-            scrollDirection: Axis.horizontal,
+-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+-            child: Row(
+-              children: [
+-                PopupMenuButton<_LibrarySort>(
+-                  tooltip: 'Sắp xếp',
+-                  initialValue: _sort,
+-                  onSelected: (v) => setState(() => _sort = v),
+-                  itemBuilder: (_) => [
+-                    for (final s in _LibrarySort.values)
+-                      CheckedPopupMenuItem(value: s, checked: s == _sort, child: Text(s.label)),
+-                  ],
+-                  child: Chip(
+-                    avatar: const Icon(Icons.sort, size: 18),
+-                    label: Text(_sort.label),
+-                  ),
+-                ),
+-                const SizedBox(width: 8),
+-                FilterChip(
+-                  avatar: Icon(
+-                    _onlyFavorite ? Icons.favorite : Icons.favorite_border,
+-                    size: 18,
+-                    color: const Color(0xFFFF4D8D),
+-                  ),
+-                  label: const Text('Yêu thích'),
+-                  selected: _onlyFavorite,
+-                  onSelected: (v) => setState(() => _onlyFavorite = v),
+-                ),
+-                for (final tag in allTags)
+-                  Padding(
+-                    padding: const EdgeInsets.only(left: 8),
+-                    child: FilterChip(
+-                      label: Text('#$tag'),
+-                      selected: _tagFilter.contains(tag),
+-                      onSelected: (on) => setState(() {
+-                        if (on) {
+-                          _tagFilter.add(tag);
+-                        } else {
+-                          _tagFilter.remove(tag);
+-                        }
+-                      }),
+-                    ),
+-                  ),
+-              ],
++          if (_filter.count > 0)
++            SingleChildScrollView(
++              scrollDirection: Axis.horizontal,
++              padding: const EdgeInsets.symmetric(horizontal: 16),
++              child: Row(children: [
++                if (_filter.status != null)
++                  active(_filter.status!.label, () => _filter.status = null),
++                if (_filter.notion != null) active(_filter.notion!, () => _filter.notion = null),
++                for (final t in _filter.tags) active('#$t', () => _filter.tags.remove(t)),
++                if (_filter.favorite) active('Yêu thích', () => _filter.favorite = false),
++                if (_filter.sort != LibrarySort.defaultOrder)
++                  active(_filter.sort.label, () => _filter.sort = LibrarySort.defaultOrder),
++              ]),
+             ),
+-          ),
+           Expanded(
+-            child: filtered.isEmpty
+-                ? Center(
+-                    child: Text(
+-                      stories.isEmpty
+-                          ? 'Thư viện trống. Thêm truyện hoặc dán URL.'
+-                          : 'Không có truyện nào khớp bộ lọc.',
+-                    ),
+-                  )
+-                : RefreshIndicator(
+-                    onRefresh: _syncNotion,
+-                    child: GridView.builder(
+-                    physics: const AlwaysScrollableScrollPhysics(),
+-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 150),
+-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+-                      crossAxisCount: 2,
+-                      mainAxisSpacing: 16,
+-                      crossAxisSpacing: 14,
+-                      childAspectRatio: 0.6,
+-                    ),
+-                    itemCount: filtered.length,
+-                    itemBuilder: (context, i) {
+-                      final story = filtered[i];
+-                      return StoryTile(
+-                        story: story,
+-                        onOpenTab: () => openReadingTab(context, story),
+-                        onTap: () {
+-                          ref.read(activeStoryIdProvider.notifier).state = story.id;
+-                          Navigator.of(context).push(
+-                            MaterialPageRoute<void>(
+-                              builder: (_) => StoryDetailScreen(storyId: story.id),
++            child: async.isLoading && !async.hasValue
++                ? const ReadscapeLoading()
++                : async.hasError
++                    ? Center(
++                        child: TextButton(
++                          onPressed: () => ref.invalidate(storiesProvider),
++                          child: const Text('Không tải được thư viện. Thử lại'),
++                        ),
++                      )
++                    : filtered.isEmpty
++                        ? Center(
++                            child: stories.isEmpty
++                                ? FilledButton.icon(
++                                    onPressed: () => Navigator.of(context).push(
++                                        MaterialPageRoute<void>(
++                                            builder: (_) => const CatalogScreen())),
++                                    icon: const Icon(Icons.travel_explore),
++                                    label: const Text('Chọn truyện từ danh mục'),
++                                  )
++                                : const Text('Không có truyện nào khớp bộ lọc.'),
++                          )
++                        : RefreshIndicator(
++                            onRefresh: _syncNotion,
++                            child: NotificationListener<ScrollNotification>(
++                              onNotification: (n) => _onScroll(n, filtered.length),
++                              child: _grid(filtered),
+                             ),
+-                          );
+-                        },
+-                      );
+-                    },
+-                  ),
+-                  ),
++                          ),
+           ),
+         ],
+       ),
+     );
+   }
+-}
+\ No newline at end of file
++
++  Widget _grid(List<Story> list) => LayoutBuilder(
++        builder: (context, box) {
++          final width = (box.maxWidth - 16 * 2 - 12) / 2;
++          return GridView.builder(
++            physics: const AlwaysScrollableScrollPhysics(),
++            padding: const EdgeInsets.fromLTRB(16, 4, 16, 150),
++            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
++              crossAxisCount: 2,
++              mainAxisSpacing: 16,
++              crossAxisSpacing: 12,
++              // Bìa theo bề ngang, phần chữ cao thêm khi người dùng phóng chữ.
++              mainAxisExtent: width * 1.35 + MediaQuery.textScalerOf(context).scale(100),
++            ),
++            itemCount: list.length < _shown ? list.length : _shown,
++            itemBuilder: (context, i) {
++              final story = list[i];
++              return StoryTile(
++                key: ValueKey(story.id),
++                story: story,
++                onOpenTab: () => openReadingTab(context, story),
++                onToggleFavorite: () => ref
++                    .read(libraryControllerProvider.notifier)
++                    .save(story.copyWith(favorite: !story.favorite)),
++                onTap: () {
++                  ref.read(activeStoryIdProvider.notifier).state = story.id;
++                  Navigator.of(context).push(MaterialPageRoute<void>(
++                      builder: (_) => StoryDetailScreen(storyId: story.id)));
++                },
++              );
++            },
++          );
++        },
++      );
++}
+diff --git a/apps/mobile/lib/presentation/library/story_detail_screen.dart b/apps/mobile/lib/presentation/library/story_detail_screen.dart
+index af5cbe8..0a299f8 100644
+--- a/apps/mobile/lib/presentation/library/story_detail_screen.dart
++++ b/apps/mobile/lib/presentation/library/story_detail_screen.dart
+@@ -21,6 +21,8 @@ import '../reading/in_app_browser_screen.dart';
+ import '../reading/offline_library_screen.dart';
+ import 'character_profile_screen.dart';
+ import 'cover_picker_screen.dart';
++import '../../application/cover_providers.dart';
++import '../widgets/cover_tint.dart';
+ 
+ List<String> extractCharacterNamesFromAi(String rawText) {
+   final names = rawText
+@@ -107,8 +109,20 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
+     final characters = ref.watch(_characters(widget.storyId));
+     final sessions = ref.watch(_sessions(widget.storyId));
+ 
+-    return Scaffold(
++    final coverUrl = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
++    final tint = coverUrl == null
++        ? null
++        : ref
++            .watch(coverSchemeProvider((coverUrl, Theme.of(context).brightness)))
++            .valueOrNull;
++
++    // Cả trang chi tiết đổi màu theo bìa đang xem.
++    return Theme(
++      data: Theme.of(context).copyWith(colorScheme: tint),
++      child: Scaffold(
++      backgroundColor: tint?.surface,
+       appBar: AppBar(
++        backgroundColor: tint?.surface,
+         title: Text(story.title),
+         actions: [
+           StoryLinkMenu(story: story),
+@@ -121,6 +135,19 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
+           IconButton(
+             icon: const Icon(Icons.delete_outline),
+             onPressed: () async {
++              final ok = await showDialog<bool>(
++                context: context,
++                builder: (ctx) => AlertDialog(
++                  title: Text('Xoá "${story.title}"?'),
++                  content: const Text('Ghi chú, nhân vật, cảnh đã lưu và lịch sử của bộ này '
++                      'cũng bị xoá. Không thể hoàn tác.'),
++                  actions: [
++                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
++                    FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xoá')),
++                  ],
++                ),
++              );
++              if (ok != true || !context.mounted) return;
+               await ref.read(libraryControllerProvider.notifier).delete(story.id);
+               if (context.mounted) Navigator.pop(context);
+             },
+@@ -333,6 +360,7 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
+           AiAssistantPanel(story: story),
+         ],
+       ),
++    ),
+     );
+   }
+ 
+@@ -875,11 +903,13 @@ class _NotesField extends ConsumerStatefulWidget {
+ class _NotesFieldState extends ConsumerState<_NotesField> {
+   late final TextEditingController _controller;
+   Timer? _debounce;
++  late final _library = ref.read(libraryControllerProvider.notifier);
+ 
+   @override
+   void initState() {
+     super.initState();
+     _controller = TextEditingController(text: widget.story.notes ?? '');
++    _library; // lấy sẵn, vì trong dispose không dùng được ref
+   }
+ 
+   @override
+@@ -893,6 +923,10 @@ class _NotesFieldState extends ConsumerState<_NotesField> {
+ 
+   @override
+   void dispose() {
++    // Thoát ngay sau khi gõ: lưu nốt chữ cuối thay vì bỏ.
++    if (_debounce?.isActive ?? false) {
++      _library.save(widget.story.copyWith(notes: _controller.text));
++    }
+     _debounce?.cancel();
+     _controller.dispose();
+     super.dispose();
+diff --git a/apps/mobile/lib/presentation/lite/lite_home.dart b/apps/mobile/lib/presentation/lite/lite_home.dart
+new file mode 100644
+index 0000000..87e8593
+--- /dev/null
++++ b/apps/mobile/lib/presentation/lite/lite_home.dart
+@@ -0,0 +1,112 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../../core/di/providers.dart';
++import '../../domain/models/story.dart';
++import '../../domain/services/google_backup.dart';
++import '../../domain/services/update_service.dart';
++import '../incoming/incoming_url.dart';
++import '../library/add_story_sheet.dart';
++import '../library/story_detail_screen.dart';
++import '../reading/open_reading_tab.dart';
++import '../settings/settings_screen.dart';
++import '../welcome_gate.dart';
++import '../widgets/update_dialog.dart';
++
++/// Giao diện bản nhẹ: một danh sách truyện, chạm là đọc. Không hiệu ứng.
++class LiteHome extends ConsumerStatefulWidget {
++  const LiteHome({super.key});
++
++  @override
++  ConsumerState<LiteHome> createState() => _LiteHomeState();
++}
++
++class _LiteHomeState extends ConsumerState<LiteHome> with WidgetsBindingObserver {
++  String _query = '';
++
++  @override
++  void initState() {
++    super.initState();
++    WelcomeGate.active = false;
++    WidgetsBinding.instance.addObserver(this);
++    WidgetsBinding.instance.addPostFrameCallback((_) async {
++      final info = await UpdateService().checkOnStartup();
++      if (info != null && mounted) await showUpdateDialog(context, info);
++    });
++  }
++
++  @override
++  void dispose() {
++    WidgetsBinding.instance.removeObserver(this);
++    super.dispose();
++  }
++
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    if (state == AppLifecycleState.paused) {
++      // Người đã đăng nhập Google vẫn được sao lưu như bản đầy đủ.
++      GoogleBackup.upload(ref.read(exportRepositoryProvider)).catchError((_) => false);
++    }
++  }
++
++  void _push(Widget page) =>
++      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
++
++  @override
++  Widget build(BuildContext context) {
++    final q = _query.trim().toLowerCase();
++    final stories = [
++      for (final s in ref.watch(storiesProvider).valueOrNull ?? const <Story>[])
++        if (s.title.toLowerCase().contains(q)) s,
++    ]..sort((a, b) => (b.lastReadAt ?? b.updatedAt).compareTo(a.lastReadAt ?? a.updatedAt));
++
++    return Scaffold(
++      appBar: AppBar(
++        title: const Text('Readscape Lite'),
++        actions: [
++          IconButton(
++            tooltip: 'Cài đặt',
++            icon: const Icon(Icons.settings),
++            onPressed: () => _push(const SettingsScreen()),
++          ),
++        ],
++      ),
++      floatingActionButton: FloatingActionButton(
++        tooltip: 'Thêm truyện',
++        onPressed: () => openAddStoryFromIncoming(context, const IncomingUrl(url: '')),
++        child: const Icon(Icons.add),
++      ),
++      body: Column(
++        children: [
++          Padding(
++            padding: const EdgeInsets.symmetric(horizontal: 12),
++            child: TextField(
++              decoration: const InputDecoration(hintText: 'Tìm truyện'),
++              onChanged: (v) => setState(() => _query = v),
++            ),
++          ),
++          Expanded(
++            child: ListView.builder(
++              padding: const EdgeInsets.only(bottom: 88),
++              itemCount: stories.length,
++              itemBuilder: (_, i) {
++                final s = stories[i];
++                final chapter = s.lastReadChapter ?? s.currentChapter;
++                return ListTile(
++                  title: Text(s.title, maxLines: 2, overflow: TextOverflow.ellipsis),
++                  subtitle: Text(chapter == null ? 'Chưa đọc' : 'Chap $chapter'),
++                  trailing: IconButton(
++                    tooltip: 'Chi tiết',
++                    icon: const Icon(Icons.more_vert),
++                    onPressed: () => _push(StoryDetailScreen(storyId: s.id)),
++                  ),
++                  onTap: () => openReadingTab(context, s),
++                );
++              },
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+index cda69e2..5bd0ec9 100644
+--- a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
++++ b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+@@ -317,8 +317,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+     try {
+       final prefs = await SharedPreferences.getInstance();
+       _hideAds = prefs.getBool(_hideAdsKey) ?? true;
+-      _cleanReader = prefs.getBool(_cleanReaderKey) ?? false;
+-      _autoScrollSpeed = (prefs.getInt(_autoScrollSpeedKey) ?? 2).clamp(1, 3);
++      _tapScroll = prefs.getBool(_tapScrollKey) ?? true;
++      _readStoryPrefs(prefs);
+       if (mounted) setState(() {});
+     } catch (_) {}
+   }
+@@ -337,12 +337,29 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+     } catch (_) {}
+   }
+ 
++  static const _tapScrollKey = 'bl_tap_scroll';
++  bool _tapScroll = true;
++
++  // Mỗi truyện nhớ riêng; chưa chỉnh lần nào thì theo lựa chọn gần nhất.
++  String _own(String key) => '${key}_${_activeStory.id}';
++
++  void _readStoryPrefs(SharedPreferences prefs) {
++    _cleanReader = prefs.getBool(_own(_cleanReaderKey)) ??
++        prefs.getBool(_cleanReaderKey) ??
++        false;
++    _autoScrollSpeed = (prefs.getInt(_own(_autoScrollSpeedKey)) ??
++            prefs.getInt(_autoScrollSpeedKey) ??
++            2)
++        .clamp(1, 3);
++  }
++
+   Future<void> _saveHideAds(bool v) => _saveBoolPref(_hideAdsKey, v);
+ 
+   void _toggleCleanReader() {
+     final next = !_cleanReader;
+     setState(() => _cleanReader = next);
+     _saveBoolPref(_cleanReaderKey, next);
++    _saveBoolPref(_own(_cleanReaderKey), next);
+     _js('window.__blr&&window.__blr.setClean($next)');
+   }
+ 
+@@ -358,6 +375,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+       _autoScrolling = true;
+     });
+     _saveIntPref(_autoScrollSpeedKey, speed);
++    _saveIntPref(_own(_autoScrollSpeedKey), speed);
+     _js('window.__blr&&window.__blr.setAutoScroll($speed)');
+   }
+ 
+@@ -508,8 +526,16 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+       'window.__blrAutoScroll=${_autoScrolling ? _autoScrollSpeed : 0};',
+     );
+     _js(readerPageScript);
++    _js('window.__blrTap=$_tapScroll;$_tapScript');
+   }
+ 
++  /// Chạm nửa dưới màn hình (không trúng link, nút) thì xuống một đoạn.
++  static const _tapScript = 'if(!window.__blrTapOn){window.__blrTapOn=1;'
++      'document.addEventListener("click",function(e){'
++      'if(!window.__blrTap||e.clientY<innerHeight/2||'
++      'e.target.closest("a,button,input,select,textarea,label,video,[onclick],[role=button]"))return;'
++      'window.scrollBy({top:innerHeight*0.8,behavior:"smooth"});});}';
++
+   int? _chapterOf(String url) {
+     try {
+       return ref
+@@ -971,6 +997,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+     if (byUrl != null && byUrl.id != _activeStory.id) {
+       setState(() {
+         _activeStory = byUrl;
++        SharedPreferences.getInstance().then(_readStoryPrefs);
+         _toast = 'Đã chuyển sang theo dõi "${byUrl.title}".';
+         _pendingChapter = null;
+       });
+@@ -1104,6 +1131,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+       if (!mounted) return;
+       setState(() {
+         _activeStory = saved.story;
++      SharedPreferences.getInstance().then(_readStoryPrefs);
+         _pendingChapter = null;
+         _toast = saved.message == null
+             ? 'Đã lưu chapter $chapter.'
+@@ -1166,6 +1194,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+           );
+           if (mounted) {
+             _activeStory = saved.story;
++      SharedPreferences.getInstance().then(_readStoryPrefs);
+             ref.read(activeStoryIdProvider.notifier).state = saved.story.id;
+           }
+         }
+@@ -1290,6 +1319,21 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+           ],
+         ),
+         actions: [
++          // Thời gian đã đọc trong phiên này.
++          Center(
++            child: ValueListenableBuilder<int>(
++              valueListenable: _readSeconds,
++              builder: (_, total, _) => Text(
++                '${(total ~/ 60).toString().padLeft(2, '0')}:'
++                '${(total % 60).toString().padLeft(2, '0')}',
++                style: const TextStyle(
++                  fontSize: 13,
++                  fontWeight: FontWeight.w700,
++                  fontFeatures: [FontFeature.tabularFigures()],
++                ),
++              ),
++            ),
++          ),
+           IconButton(
+             tooltip: _cleanReader ? 'Thoát chế độ chỉ xem ảnh' : 'Chỉ xem ảnh truyện',
+             icon: Icon(
+@@ -1326,6 +1370,15 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+             ),
+             onSelected: (action) => action(),
+             itemBuilder: (_) => [
++              CheckedPopupMenuItem(
++                checked: _tapScroll,
++                value: () {
++                  setState(() => _tapScroll = !_tapScroll);
++                  _saveBoolPref(_tapScrollKey, _tapScroll);
++                  _js('window.__blrTap=$_tapScroll');
++                },
++                child: const Text('Chạm nửa dưới để cuộn'),
++              ),
+               PopupMenuItem(
+                 value: () => _downloadChapter(),
+                 child: const Text('Tải chap để đọc ngoại tuyến'),
+@@ -1440,38 +1493,9 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+                     ),
+                   ),
+                 ),
+-                // Thời gian đã đọc trong phiên này.
+-                Positioned(
+-                  top: 8,
+-                  right: 8,
+-                  child: IgnorePointer(
+-                    child: ValueListenableBuilder<int>(
+-                      valueListenable: _readSeconds,
+-                      builder: (_, total, _) => DecoratedBox(
+-                        decoration: BoxDecoration(
+-                          color: Colors.black.withValues(alpha: 0.55),
+-                          borderRadius: BorderRadius.circular(99),
+-                        ),
+-                        child: Padding(
+-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+-                          child: Text(
+-                            '⏱ ${(total ~/ 60).toString().padLeft(2, '0')}:'
+-                            '${(total % 60).toString().padLeft(2, '0')}',
+-                            style: const TextStyle(
+-                              color: Colors.white,
+-                              fontSize: 12,
+-                              fontWeight: FontWeight.w700,
+-                              fontFeatures: [FontFeature.tabularFigures()],
+-                            ),
+-                          ),
+-                        ),
+-                      ),
+-                    ),
+-                  ),
+-                ),
+                 if (_resumeRatio != null)
+                   Positioned(
+-                    top: 44,
++                    top: 8,
+                     right: 8,
+                     child: FilledButton.tonalIcon(
+                       onPressed: () {
+diff --git a/apps/mobile/lib/presentation/settings/settings_screen.dart b/apps/mobile/lib/presentation/settings/settings_screen.dart
+index 8381de1..ec8049f 100644
+--- a/apps/mobile/lib/presentation/settings/settings_screen.dart
++++ b/apps/mobile/lib/presentation/settings/settings_screen.dart
+@@ -7,7 +7,10 @@ import '../../application/notion_two_way_sync.dart';
+ import '../../core/di/providers.dart';
+ import '../../domain/models/records.dart';
+ import '../../domain/services/update_service.dart';
++import '../../application/app_palette.dart';
+ import '../notion/notion_sync_screen.dart';
++import '../theme.dart';
++import '../wizard/taste_wizard_screen.dart';
+ import '../widgets/update_dialog.dart';
+ import 'about_screen.dart';
+ import 'backup_screen.dart';
+@@ -113,6 +116,12 @@ class SettingsScreen extends ConsumerWidget {
+               },
+             ),
+           ),
++          ListTile(
++            title: const Text('Sở thích đề xuất'),
++            subtitle: const Text('Dòng, nước và yếu tố hiện ở Trang chủ.'),
++            trailing: _chevron,
++            onTap: () => _open(context, const TasteWizardScreen()),
++          ),
+           ListTile(
+             title: const Text('Cài đặt đọc chi tiết'),
+             trailing: _chevron,
+@@ -213,6 +222,22 @@ class SettingsScreen extends ConsumerWidget {
+             onTap: () => _open(context, const AboutScreen()),
+           ),
+         ]),
++        const GroupTitle('Giao diện'),
++        GlassCard(children: [
++          Padding(
++            padding: const EdgeInsets.all(16),
++            child: Wrap(spacing: 8, runSpacing: 4, children: [
++              for (final p in AppPalette.values)
++                ChoiceChip(
++                  avatar: CircleAvatar(
++                      backgroundColor: p == AppPalette.amoled ? Colors.black : p.seed),
++                  label: Text(p.label),
++                  selected: ref.watch(paletteProvider) == p,
++                  onSelected: (_) => ref.read(paletteProvider.notifier).choose(p),
++                ),
++            ]),
++          ),
++        ]),
+         const GroupTitle('Quyền riêng tư'),
+         const GlassCard(children: [
+           ListTile(
+diff --git a/apps/mobile/lib/presentation/settings/settings_widgets.dart b/apps/mobile/lib/presentation/settings/settings_widgets.dart
+index 5f6dbeb..8c69175 100644
+--- a/apps/mobile/lib/presentation/settings/settings_widgets.dart
++++ b/apps/mobile/lib/presentation/settings/settings_widgets.dart
+@@ -1,7 +1,7 @@
+-import 'dart:ui' show ImageFilter;
+-
+ import 'package:flutter/material.dart';
+ 
++import '../theme.dart';
++
+ /// Khung trang Soft Glass Lavender cho Settings và các trang con.
+ class SettingsPage extends StatelessWidget {
+   const SettingsPage({super.key, required this.title, required this.children});
+@@ -13,7 +13,9 @@ class SettingsPage extends StatelessWidget {
+   Widget build(BuildContext context) {
+     final base = Theme.of(context);
+     final dark = base.brightness == Brightness.dark;
+-    final page = dark ? const Color(0xFF171727) : const Color(0xFFF5F4FB);
++    final page = base.extension<CustomPalette>() != null
++        ? base.colorScheme.surface
++        : (dark ? const Color(0xFF171727) : const Color(0xFFF5F4FB));
+     final accent = base.colorScheme.primary;
+     final button = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
+     return Theme(
+@@ -92,9 +94,7 @@ class GlassCard extends StatelessWidget {
+         ),
+         child: ClipRRect(
+           borderRadius: corner,
+-          child: BackdropFilter.grouped(
+-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+-            child: Material(
++          child: Material(
+               color: dark
+                   ? const Color(0xFF24243A).withValues(alpha: 0.72)
+                   : Colors.white.withValues(alpha: 0.72),
+@@ -107,7 +107,6 @@ class GlassCard extends StatelessWidget {
+                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+               ),
+             ),
+-          ),
+         ),
+       ),
+     );
+diff --git a/apps/mobile/lib/presentation/splash_gate.dart b/apps/mobile/lib/presentation/splash_gate.dart
+index b829f8d..6e90288 100644
+--- a/apps/mobile/lib/presentation/splash_gate.dart
++++ b/apps/mobile/lib/presentation/splash_gate.dart
+@@ -17,7 +17,7 @@ class SplashGate extends StatefulWidget {
+ class _SplashGateState extends State<SplashGate> with SingleTickerProviderStateMixin {
+   late final AnimationController _c = AnimationController(
+     vsync: this,
+-    duration: const Duration(milliseconds: 2800),
++    duration: const Duration(milliseconds: 1900),
+   );
+   bool _started = false;
+   bool _gone = false;
+@@ -76,7 +76,7 @@ class _Splash extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) {
+     const name = 'Readscape';
+-    final drop = _seg(t, 0.05, 0.4, Curves.elasticOut);
++    final drop = _seg(t, 0.05, 0.4, Curves.easeOutBack);
+     final shimmer = _seg(t, 0.6, 0.8, Curves.easeInOut);
+     final tag = _seg(t, 0.55, 0.72, Curves.easeOut);
+     final open = _seg(t, 0.84, 1, Curves.easeInCubic);
+@@ -239,7 +239,7 @@ class _Sky extends CustomPainter {
+     final burst = _seg(t, 0.18, 0.9, Curves.easeOutCubic);
+     if (burst > 0) {
+       const colors = [Brand.sun, Brand.sky, Brand.magenta, Colors.white];
+-      for (var i = 0; i < 70; i++) {
++      for (var i = 0; i < 36; i++) {
+         final angle = i * 2.39996; // góc vàng: rải đều
+         final far = 90 + (i * 37 % 100) / 100 * size.height * 0.5;
+         final at = center + Offset(math.cos(angle), math.sin(angle)) * (far * burst);
+diff --git a/apps/mobile/lib/presentation/theme.dart b/apps/mobile/lib/presentation/theme.dart
+index b0f921e..0a65f39 100644
+--- a/apps/mobile/lib/presentation/theme.dart
++++ b/apps/mobile/lib/presentation/theme.dart
+@@ -18,6 +18,40 @@ class Brand {
+   ];
+ }
+ 
++enum AppPalette {
++  lavender('Lavender', Brand.violet),
++  peach('Hồng đào', Color(0xFFF2788F)),
++  midnight('Xanh đêm', Color(0xFF2F6BFF)),
++  amoled('Đen AMOLED', Brand.violet);
++
++  const AppPalette(this.label, this.seed);
++  final String label;
++  final Color seed;
++}
++
++/// Có mặt trong theme khi không dùng Lavender, để các trang tự tô màu biết mà theo.
++class CustomPalette extends ThemeExtension<CustomPalette> {
++  const CustomPalette();
++
++  @override
++  CustomPalette copyWith() => this;
++
++  @override
++  CustomPalette lerp(CustomPalette? other, double t) => this;
++}
++
++ColorScheme _paletteScheme(Brightness brightness, AppPalette palette) {
++  if (palette == AppPalette.lavender) return _scheme(brightness);
++  if (palette == AppPalette.amoled) {
++    return _scheme(Brightness.dark).copyWith(
++      surface: Colors.black,
++      surfaceContainer: const Color(0xFF0E0E12),
++      surfaceContainerHigh: const Color(0xFF16161C),
++    );
++  }
++  return ColorScheme.fromSeed(seedColor: palette.seed, brightness: brightness);
++}
++
+ ColorScheme _scheme(Brightness brightness) {
+   final base = ColorScheme.fromSeed(seedColor: Brand.violet, brightness: brightness);
+   if (brightness == Brightness.light) {
+@@ -39,12 +73,16 @@ ColorScheme _scheme(Brightness brightness) {
+ }
+ 
+ /// Gen Z look: nền tím mực, gradient hồng-tím, vàng cho hành động chính, bo tròn lớn.
+-ThemeData buildAppTheme({required Brightness brightness}) {
+-  final scheme = _scheme(brightness);
++ThemeData buildAppTheme({
++  required Brightness brightness,
++  AppPalette palette = AppPalette.lavender,
++}) {
++  final scheme = _paletteScheme(brightness, palette);
+   const bubble = 28.0;
+   return ThemeData(
+     useMaterial3: true,
+     colorScheme: scheme,
++    extensions: [if (palette != AppPalette.lavender) const CustomPalette()],
+     visualDensity: VisualDensity.standard,
+     scaffoldBackgroundColor: scheme.surface,
+     appBarTheme: AppBarTheme(
+diff --git a/apps/mobile/lib/presentation/welcome_gate.dart b/apps/mobile/lib/presentation/welcome_gate.dart
+index 6dcf12b..817d960 100644
+--- a/apps/mobile/lib/presentation/welcome_gate.dart
++++ b/apps/mobile/lib/presentation/welcome_gate.dart
+@@ -1,12 +1,16 @@
+ import 'dart:io';
+ 
+ import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:path_provider/path_provider.dart';
+ 
++import '../application/reading_taste.dart';
+ import '../core/di/providers.dart';
+ import '../domain/services/google_backup.dart';
+ import '../domain/services/new_chapter_checker.dart';
++import 'reading/in_app_browser_screen.dart';
++import 'wizard/taste_wizard_screen.dart';
+ 
+ /// Màn chọn "Đăng nhập Google" hoặc "Khách" khi mới cài hoặc cài lại app.
+ /// Đồng thời tự sao lưu lên Drive mỗi khi rời app.
+@@ -41,6 +45,7 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
+     } else {
+       _checkNewChapters();
+       _check();
++      WidgetsBinding.instance.addPostFrameCallback((_) => _openFromWidget());
+     }
+   }
+ 
+@@ -53,9 +58,25 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
+   @override
+   void didChangeAppLifecycleState(AppLifecycleState state) {
+     if (state == AppLifecycleState.paused) _autoBackup();
++    if (state == AppLifecycleState.resumed && !WelcomeGate.skipForTest) _openFromWidget();
+     if (state == AppLifecycleState.resumed && !WelcomeGate.skipForTest) _checkNewChapters();
+   }
+ 
++  static const _widget = MethodChannel('readscape/widget');
++
++  /// Mở app từ widget "Đọc tiếp": vào thẳng truyện đang đọc dở.
++  Future<void> _openFromWidget() async {
++    try {
++      if (await _widget.invokeMethod<bool>('takeResume') != true) return;
++      final stories = await ref.read(storyRepositoryProvider).getAll();
++      final read = stories.where((s) => s.lastReadAt != null).toList()
++        ..sort((a, b) => b.lastReadAt!.compareTo(a.lastReadAt!));
++      if (read.isEmpty || !mounted) return;
++      await Navigator.of(context).push(MaterialPageRoute<void>(
++          builder: (_) => InAppBrowserScreen(initialStory: read.first)));
++    } catch (_) {}
++  }
++
+   Future<void> _checkNewChapters() async {
+     try {
+       final stories = await ref.read(storyRepositoryProvider).getAll();
+@@ -112,8 +133,24 @@ class _WelcomeGateState extends ConsumerState<WelcomeGate> with WidgetsBindingOb
+ 
+   @override
+   Widget build(BuildContext context) {
++    // Đổi truyện đang đọc thì cập nhật chữ trên widget.
++    ref.listen(currentStoryProvider, (_, story) {
++      if (story == null || WelcomeGate.skipForTest) return;
++      final chapter = story.lastReadChapter ?? story.currentChapter;
++      _widget
++          .invokeMethod<void>('setStory',
++              chapter == null ? story.title : '${story.title} · Chap $chapter')
++          .catchError((_) {});
++    });
+     if (_show == null) return const Scaffold();
+-    if (_show == false) return widget.child;
++    if (_show == false) {
++      if (WelcomeGate.skipForTest) return widget.child;
++      final taste = ref.watch(tasteProvider);
++      // Chưa chọn sở thích (kể cả người dùng cũ): hỏi một lần.
++      return taste.hasValue && taste.value == null
++          ? TasteWizardScreen(onDone: () {})
++          : widget.child;
++    }
+     final theme = Theme.of(context);
+ 
+     return Scaffold(
+diff --git a/apps/mobile/lib/presentation/widgets/cover_tint.dart b/apps/mobile/lib/presentation/widgets/cover_tint.dart
+new file mode 100644
+index 0000000..a89dc7b
+--- /dev/null
++++ b/apps/mobile/lib/presentation/widgets/cover_tint.dart
+@@ -0,0 +1,16 @@
++import 'package:cached_network_image/cached_network_image.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++/// Bảng màu rút từ ảnh bìa. Ảnh lỗi thì giữ màu của app.
++final coverSchemeProvider =
++    FutureProvider.family<ColorScheme?, (String, Brightness)>((ref, key) async {
++  try {
++    return await ColorScheme.fromImageProvider(
++      provider: CachedNetworkImageProvider(key.$1, maxWidth: 120),
++      brightness: key.$2,
++    );
++  } catch (_) {
++    return null;
++  }
++});
+diff --git a/apps/mobile/lib/presentation/widgets/glow_nav_bar.dart b/apps/mobile/lib/presentation/widgets/glow_nav_bar.dart
+index 7299ff5..281f424 100644
+--- a/apps/mobile/lib/presentation/widgets/glow_nav_bar.dart
++++ b/apps/mobile/lib/presentation/widgets/glow_nav_bar.dart
+@@ -25,7 +25,7 @@ class GlowNavBar extends StatelessWidget {
+     final scheme = Theme.of(context).colorScheme;
+     final dark = scheme.brightness == Brightness.dark;
+     final still = MediaQuery.disableAnimationsOf(context);
+-    final move = still ? Duration.zero : const Duration(milliseconds: 420);
++    final move = still ? Duration.zero : const Duration(milliseconds: 260);
+     final corner = BorderRadius.circular(26);
+     return SafeArea(
+       top: false,
+@@ -45,7 +45,7 @@ class GlowNavBar extends StatelessWidget {
+         child: ClipRRect(
+           borderRadius: corner,
+           child: BackdropFilter(
+-            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
++            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+             child: Material(
+               color: (dark ? scheme.surfaceContainerHigh : Colors.white).withValues(alpha: 0.42),
+               shape: RoundedRectangleBorder(
+@@ -66,7 +66,7 @@ class GlowNavBar extends StatelessWidget {
+                       height: 30,
+                       child: AnimatedAlign(
+                         duration: move,
+-                        curve: Curves.easeOutBack,
++                        curve: Curves.easeOutCubic,
+                         alignment: Alignment(-1 + index * 0.5, 0),
+                         child: FractionallySizedBox(
+                           widthFactor: 0.2,
+@@ -134,7 +134,7 @@ class _Item extends StatelessWidget {
+     final color = selected ? active : scheme.onSurfaceVariant;
+ 
+     final still = MediaQuery.disableAnimationsOf(context);
+-    final move = still ? Duration.zero : const Duration(milliseconds: 420);
++    final move = still ? Duration.zero : const Duration(milliseconds: 260);
+ 
+     final mark = center
+         ? AnimatedContainer(
+@@ -158,7 +158,7 @@ class _Item extends StatelessWidget {
+             ),
+             child: AnimatedRotation(
+               duration: move,
+-              curve: Curves.easeOutBack,
++              curve: Curves.easeOutCubic,
+               turns: selected && !still ? 1 : 0,
+               child: Icon(icon, size: 24, color: Brand.ink),
+             ),
+@@ -169,7 +169,7 @@ class _Item extends StatelessWidget {
+             // Icon nảy lên khi chọn tab.
+             child: AnimatedScale(
+               duration: move,
+-              curve: Curves.elasticOut,
++              curve: Curves.easeOutBack,
+               scale: selected ? 1.18 : 1,
+               child: Icon(icon, size: 22, color: color),
+             ),
+diff --git a/apps/mobile/lib/presentation/widgets/readscape_loading.dart b/apps/mobile/lib/presentation/widgets/readscape_loading.dart
+new file mode 100644
+index 0000000..2c5eee5
+--- /dev/null
++++ b/apps/mobile/lib/presentation/widgets/readscape_loading.dart
+@@ -0,0 +1,32 @@
++import 'package:flutter/material.dart';
++
++/// Chỗ chờ tải riêng của Readscape. [mascot] để sau này gắn hoạt ảnh chibi.
++class ReadscapeLoading extends StatefulWidget {
++  const ReadscapeLoading({super.key, this.mascot});
++  final Widget? mascot;
++
++  @override
++  State<ReadscapeLoading> createState() => _ReadscapeLoadingState();
++}
++
++class _ReadscapeLoadingState extends State<ReadscapeLoading>
++    with SingleTickerProviderStateMixin {
++  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
++    ..repeat(reverse: true);
++
++  @override
++  void dispose() {
++    _c.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) => Center(
++        child: widget.mascot ??
++            FadeTransition(
++              opacity: Tween(begin: 0.3, end: 1.0).animate(_c),
++              child: Icon(Icons.auto_stories_rounded,
++                  size: 56, color: Theme.of(context).colorScheme.primary),
++            ),
++      );
++}
+diff --git a/apps/mobile/lib/presentation/widgets/story_tile.dart b/apps/mobile/lib/presentation/widgets/story_tile.dart
+index bf19f62..d1c7e41 100644
+--- a/apps/mobile/lib/presentation/widgets/story_tile.dart
++++ b/apps/mobile/lib/presentation/widgets/story_tile.dart
+@@ -10,27 +10,44 @@ import 'status_badge.dart';
+ 
+ /// Ô truyện dạng lưới: ảnh bìa lớn, trạng thái, số chap, nút đọc nhanh.
+ class StoryTile extends ConsumerWidget {
+-  const StoryTile({super.key, required this.story, required this.onTap, this.onOpenTab});
++  const StoryTile({
++    super.key,
++    required this.story,
++    required this.onTap,
++    this.onOpenTab,
++    this.onToggleFavorite,
++  });
+ 
+   final Story story;
+   final VoidCallback onTap;
+-  final VoidCallback? onOpenTab;
++  final VoidCallback? onOpenTab, onToggleFavorite;
+ 
+   @override
+   Widget build(BuildContext context, WidgetRef ref) {
+     final cover = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
+     final chapter = story.lastReadChapter ?? story.currentChapter;
+-    final label = (story.customStatusLabel ?? '').trim();
++    final total = story.totalChapters;
++    final theme = Theme.of(context);
++    final dark = theme.brightness == Brightness.dark;
++    final small = theme.textTheme.bodySmall;
++    final corner = BorderRadius.circular(20);
+ 
+-    return InkWell(
+-      borderRadius: BorderRadius.circular(22),
+-      onTap: onTap,
+-      child: Column(
+-        crossAxisAlignment: CrossAxisAlignment.start,
+-        children: [
+-          Expanded(
+-            child: ClipRRect(
+-              borderRadius: BorderRadius.circular(22),
++    // Kính mờ giả bằng nền trong: blur từng thẻ trong lưới sẽ giật.
++    return Material(
++      color: (dark ? const Color(0xFF24243A) : Colors.white).withValues(alpha: 0.82),
++      shape: RoundedRectangleBorder(
++        borderRadius: corner,
++        side: BorderSide(color: Colors.white.withValues(alpha: dark ? 0.12 : 0.9)),
++      ),
++      elevation: 2,
++      shadowColor: Colors.black26,
++      clipBehavior: Clip.antiAlias,
++      child: InkWell(
++        onTap: onTap,
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
++          children: [
++            Expanded(
+               child: Stack(
+                 fit: StackFit.expand,
+                 children: [
+@@ -38,82 +55,86 @@ class StoryTile extends ConsumerWidget {
+                     CachedNetworkImage(
+                       imageUrl: cover,
+                       fit: BoxFit.cover,
+-                      filterQuality: FilterQuality.high,
+                       alignment: Alignment.topCenter,
+                       placeholder: (_, _) => CoverArt(seed: story.title),
+                       errorWidget: (_, _, _) => CoverArt(seed: story.title),
+                     )
+                   else
+                     CoverArt(seed: story.title),
+-                  const DecoratedBox(
+-                    decoration: BoxDecoration(
+-                      gradient: LinearGradient(
+-                        begin: Alignment.topCenter,
+-                        end: Alignment.bottomCenter,
+-                        colors: [Colors.transparent, Color(0xCC140A2B)],
+-                        stops: [0.55, 1],
+-                      ),
+-                    ),
+-                  ),
+                   Positioned(
+                     left: 8,
+                     top: 8,
+                     child: DecoratedBox(
+                       decoration: BoxDecoration(
+-                        color: Brand.ink.withValues(alpha: 0.7),
+-                        borderRadius: BorderRadius.circular(99),
++                        color: Brand.ink.withValues(alpha: 0.75),
++                        borderRadius: BorderRadius.circular(12),
+                       ),
+                       child: StatusBadge(status: story.status),
+                     ),
+                   ),
+-                  if (story.favorite)
+-                    const Positioned(
+-                      right: 8,
+-                      top: 8,
+-                      child: Icon(Icons.favorite, size: 20, color: Color(0xFFFF4D8D)),
+-                    ),
+-                  if (chapter != null)
+-                    Positioned(
+-                      left: 10,
+-                      bottom: 10,
+-                      child: Text(
+-                        'Chap $chapter${story.totalChapters != null ? ' / ${story.totalChapters}' : ''}',
+-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
++                  Positioned(
++                    right: 2,
++                    top: 2,
++                    child: IconButton(
++                      tooltip: story.favorite ? 'Bỏ yêu thích' : 'Yêu thích',
++                      onPressed: onToggleFavorite,
++                      style: IconButton.styleFrom(backgroundColor: Brand.ink.withValues(alpha: 0.55)),
++                      icon: Icon(
++                        story.favorite ? Icons.favorite : Icons.favorite_border,
++                        size: 20,
++                        color: story.favorite ? const Color(0xFFFF4D8D) : Colors.white,
+                       ),
+                     ),
++                  ),
+                   if (onOpenTab != null)
+                     Positioned(
+-                      right: 8,
+-                      bottom: 8,
+-                      child: Semantics(
+-                        button: true,
+-                        label: 'Mở tab đọc',
+-                        child: GestureDetector(
+-                          onTap: onOpenTab,
+-                          child: Container(
+-                            width: 36,
+-                            height: 36,
+-                            decoration: const BoxDecoration(shape: BoxShape.circle, color: Brand.sun),
+-                            child: const Icon(Icons.play_arrow_rounded, color: Brand.ink),
+-                          ),
+-                        ),
++                      right: 6,
++                      bottom: 6,
++                      child: IconButton.filled(
++                        tooltip: 'Mở tab đọc',
++                        onPressed: onOpenTab,
++                        style: IconButton.styleFrom(
++                            backgroundColor: Brand.sun, foregroundColor: Brand.ink),
++                        icon: const Icon(Icons.play_arrow_rounded),
+                       ),
+                     ),
+                 ],
+               ),
+             ),
+-          ),
+-          const SizedBox(height: 8),
+-          Text(
+-            story.title,
+-            maxLines: 2,
+-            overflow: TextOverflow.ellipsis,
+-            style: const TextStyle(fontWeight: FontWeight.w700, height: 1.2),
+-          ),
+-          if (label.isNotEmpty)
+-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+-        ],
++            Padding(
++              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Text(story.title,
++                      maxLines: 2,
++                      overflow: TextOverflow.ellipsis,
++                      style: const TextStyle(
++                          fontSize: 15, height: 1.2, fontWeight: FontWeight.w700)),
++                  Text(story.author ?? 'Chưa rõ tác giả',
++                      maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
++                  Text(
++                    chapter == null
++                        ? 'Chưa đọc'
++                        : 'Chap $chapter${total != null ? ' / $total' : ''}',
++                    maxLines: 1,
++                    style: small?.copyWith(
++                        fontWeight: FontWeight.w700, color: theme.colorScheme.primary),
++                  ),
++                  if (chapter != null && total != null && total > 0) ...[
++                    const SizedBox(height: 4),
++                    LinearProgressIndicator(
++                      value: (chapter / total).clamp(0.0, 1.0),
++                      minHeight: 5,
++                      borderRadius: BorderRadius.circular(8),
++                    ),
++                  ],
++                ],
++              ),
++            ),
++          ],
++        ),
+       ),
+     );
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/apps/mobile/lib/presentation/wizard/taste_wizard_screen.dart b/apps/mobile/lib/presentation/wizard/taste_wizard_screen.dart
+new file mode 100644
+index 0000000..c53b51c
+--- /dev/null
++++ b/apps/mobile/lib/presentation/wizard/taste_wizard_screen.dart
+@@ -0,0 +1,88 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../../application/reading_taste.dart';
++
++/// 3 câu hỏi chọn sở thích. Dùng khi mở app lần đầu và từ Cài đặt.
++class TasteWizardScreen extends ConsumerStatefulWidget {
++  const TasteWizardScreen({super.key, this.onDone});
++
++  /// Gọi sau khi lưu. Để trống thì trang tự đóng.
++  final VoidCallback? onDone;
++
++  @override
++  ConsumerState<TasteWizardScreen> createState() => _TasteWizardScreenState();
++}
++
++class _TasteWizardScreenState extends ConsumerState<TasteWizardScreen> {
++  late final ReadingTaste _old = ref.read(tasteProvider).valueOrNull ?? const ReadingTaste();
++  late final _picked = [{..._old.kinds}, {..._old.origins}, {..._old.elements}];
++  int _step = 0;
++
++  static final _steps = [
++    ('Bạn thích đọc dòng nào?', [...tasteKinds.keys]),
++    ('Truyện của nước nào?', [...tasteOrigins.keys]),
++    ('Yếu tố bạn thích? (bỏ trống = tất cả)', [...tasteElements.keys]),
++  ];
++
++  Future<void> _finish(ReadingTaste taste) async {
++    await saveTaste(taste);
++    ref.invalidate(tasteProvider);
++    if (!mounted) return;
++    widget.onDone != null ? widget.onDone!() : Navigator.of(context).pop();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final (question, options) = _steps[_step];
++    final picked = _picked[_step];
++    final last = _step == _steps.length - 1;
++    return Scaffold(
++      appBar: AppBar(
++        leading: _step == 0 ? null : BackButton(onPressed: () => setState(() => _step--)),
++        title: Text('Sở thích ${_step + 1}/${_steps.length}'),
++        actions: [
++          TextButton(onPressed: () => _finish(_old), child: const Text('Bỏ qua')),
++        ],
++      ),
++      body: SafeArea(
++        child: Padding(
++          padding: const EdgeInsets.all(20),
++          child: Column(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              LinearProgressIndicator(value: (_step + 1) / _steps.length),
++              const SizedBox(height: 24),
++              Text(question, style: Theme.of(context).textTheme.headlineSmall),
++              const SizedBox(height: 16),
++              Expanded(
++                child: SingleChildScrollView(
++                  child: Wrap(spacing: 10, runSpacing: 10, children: [
++                    for (final o in options)
++                      FilterChip(
++                        label: Padding(padding: const EdgeInsets.all(8), child: Text(o)),
++                        selected: picked.contains(o),
++                        onSelected: (on) =>
++                            setState(() => on ? picked.add(o) : picked.remove(o)),
++                      ),
++                  ]),
++                ),
++              ),
++              FilledButton(
++                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
++                // Hai câu đầu phải chọn ít nhất một.
++                onPressed: !last && picked.isEmpty
++                    ? null
++                    : () => last
++                        ? _finish(ReadingTaste(
++                            kinds: _picked[0], origins: _picked[1], elements: _picked[2]))
++                        : setState(() => _step++),
++                child: Text(last ? 'Xong' : 'Tiếp tục'),
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/worker/notion-oauth/index.js b/worker/notion-oauth/index.js
+index ecb3404..f8799e8 100644
+--- a/worker/notion-oauth/index.js
++++ b/worker/notion-oauth/index.js
+@@ -218,10 +218,59 @@ async function chat(request, env) {
+   });
+ }
+ 
++// Danh mục truyện chung: đọc database gốc bằng token riêng của chủ app.
++// Chỉ trả các trường công khai, không trả ghi chú hay tiến độ đọc.
++let catalogCache = { at: 0, items: null };
++
++async function catalog(env) {
++  if (!env.NOTION_CATALOG_TOKEN || !env.CATALOG_DATABASE_ID) {
++    return json({ error: { message: 'Máy chủ chưa cấu hình danh mục.' } }, 503);
++  }
++  if (catalogCache.items && Date.now() - catalogCache.at < 6 * 3600 * 1000) {
++    return json({ items: catalogCache.items });
++  }
++  const text = (p) => (p?.title || p?.rich_text || []).map((t) => t.plain_text).join('').trim();
++  const items = [];
++  let cursor;
++  // Tối đa 45 trang (4500 bộ): giới hạn số request con của Worker.
++  for (let page = 0; page < 45; page++) {
++    const res = await fetch(`https://api.notion.com/v1/databases/${env.CATALOG_DATABASE_ID}/query`, {
++      method: 'POST',
++      headers: {
++        Authorization: `Bearer ${env.NOTION_CATALOG_TOKEN}`,
++        'Notion-Version': '2022-06-28',
++        'Content-Type': 'application/json',
++      },
++      body: JSON.stringify({ page_size: 100, start_cursor: cursor }),
++    });
++    if (!res.ok) return json({ error: { message: 'Không đọc được danh mục.' } }, 502);
++    const data = await res.json();
++    for (const row of data.results) {
++      const p = row.properties;
++      const title = text(Object.values(p).find((v) => v.type === 'title'));
++      if (!title) continue;
++      items.push({
++        title,
++        author: text(p.Author) || null,
++        genres: (p.Genres?.multi_select || []).map((g) => g.name),
++        type: p.Category?.select?.name || null,
++        chapters: p.Chapters?.number ?? null,
++        cover: row.cover?.external?.url || null,
++        url: p.URL?.url || null,
++      });
++    }
++    if (!data.has_more) break;
++    cursor = data.next_cursor;
++  }
++  catalogCache = { at: Date.now(), items };
++  return json({ items });
++}
++
+ export default {
+   async fetch(request, env) {
+     const url = new URL(request.url);
+     if (request.method === 'GET' && url.pathname === '/callback') return callbackPage(url);
++    if (request.method === 'GET' && url.pathname === '/catalog') return catalog(env);
+     if (request.method === 'POST' && url.pathname === '/token') return exchange(request, env, url);
+     if (request.method === 'POST' && url.pathname === '/v1/chat/completions') return chat(request, env);
+     if (request.method === 'GET' && url.pathname === '/v1/models') {

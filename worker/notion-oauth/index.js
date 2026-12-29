@@ -218,10 +218,59 @@ async function chat(request, env) {
   });
 }
 
+// Danh mục truyện chung: đọc database gốc bằng token riêng của chủ app.
+// Chỉ trả các trường công khai, không trả ghi chú hay tiến độ đọc.
+let catalogCache = { at: 0, items: null };
+
+async function catalog(env) {
+  if (!env.NOTION_CATALOG_TOKEN || !env.CATALOG_DATABASE_ID) {
+    return json({ error: { message: 'Máy chủ chưa cấu hình danh mục.' } }, 503);
+  }
+  if (catalogCache.items && Date.now() - catalogCache.at < 6 * 3600 * 1000) {
+    return json({ items: catalogCache.items });
+  }
+  const text = (p) => (p?.title || p?.rich_text || []).map((t) => t.plain_text).join('').trim();
+  const items = [];
+  let cursor;
+  // Tối đa 45 trang (4500 bộ): giới hạn số request con của Worker.
+  for (let page = 0; page < 45; page++) {
+    const res = await fetch(`https://api.notion.com/v1/databases/${env.CATALOG_DATABASE_ID}/query`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.NOTION_CATALOG_TOKEN}`,
+        'Notion-Version': '2022-06-28',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ page_size: 100, start_cursor: cursor }),
+    });
+    if (!res.ok) return json({ error: { message: 'Không đọc được danh mục.' } }, 502);
+    const data = await res.json();
+    for (const row of data.results) {
+      const p = row.properties;
+      const title = text(Object.values(p).find((v) => v.type === 'title'));
+      if (!title) continue;
+      items.push({
+        title,
+        author: text(p.Author) || null,
+        genres: (p.Genres?.multi_select || []).map((g) => g.name),
+        type: p.Category?.select?.name || null,
+        chapters: p.Chapters?.number ?? null,
+        cover: row.cover?.external?.url || null,
+        url: p.URL?.url || null,
+      });
+    }
+    if (!data.has_more) break;
+    cursor = data.next_cursor;
+  }
+  catalogCache = { at: Date.now(), items };
+  return json({ items });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/callback') return callbackPage(url);
+    if (request.method === 'GET' && url.pathname === '/catalog') return catalog(env);
     if (request.method === 'POST' && url.pathname === '/token') return exchange(request, env, url);
     if (request.method === 'POST' && url.pathname === '/v1/chat/completions') return chat(request, env);
     if (request.method === 'GET' && url.pathname === '/v1/models') {

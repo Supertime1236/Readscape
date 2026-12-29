@@ -1,6 +1,6 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
+
+import '../theme.dart';
 
 /// Khung trang Soft Glass Lavender cho Settings và các trang con.
 class SettingsPage extends StatelessWidget {
@@ -13,7 +13,9 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final base = Theme.of(context);
     final dark = base.brightness == Brightness.dark;
-    final page = dark ? const Color(0xFF171727) : const Color(0xFFF5F4FB);
+    final page = base.extension<CustomPalette>() != null
+        ? base.colorScheme.surface
+        : (dark ? const Color(0xFF171727) : const Color(0xFFF5F4FB));
     final accent = base.colorScheme.primary;
     final button = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
     return Theme(
@@ -92,9 +94,7 @@ class GlassCard extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: corner,
-          child: BackdropFilter.grouped(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: Material(
+          child: Material(
               color: dark
                   ? const Color(0xFF24243A).withValues(alpha: 0.72)
                   : Colors.white.withValues(alpha: 0.72),
@@ -107,7 +107,6 @@ class GlassCard extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
               ),
             ),
-          ),
         ),
       ),
     );

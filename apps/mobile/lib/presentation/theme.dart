@@ -18,6 +18,40 @@ class Brand {
   ];
 }
 
+enum AppPalette {
+  lavender('Lavender', Brand.violet),
+  peach('Hồng đào', Color(0xFFF2788F)),
+  midnight('Xanh đêm', Color(0xFF2F6BFF)),
+  amoled('Đen AMOLED', Brand.violet);
+
+  const AppPalette(this.label, this.seed);
+  final String label;
+  final Color seed;
+}
+
+/// Có mặt trong theme khi không dùng Lavender, để các trang tự tô màu biết mà theo.
+class CustomPalette extends ThemeExtension<CustomPalette> {
+  const CustomPalette();
+
+  @override
+  CustomPalette copyWith() => this;
+
+  @override
+  CustomPalette lerp(CustomPalette? other, double t) => this;
+}
+
+ColorScheme _paletteScheme(Brightness brightness, AppPalette palette) {
+  if (palette == AppPalette.lavender) return _scheme(brightness);
+  if (palette == AppPalette.amoled) {
+    return _scheme(Brightness.dark).copyWith(
+      surface: Colors.black,
+      surfaceContainer: const Color(0xFF0E0E12),
+      surfaceContainerHigh: const Color(0xFF16161C),
+    );
+  }
+  return ColorScheme.fromSeed(seedColor: palette.seed, brightness: brightness);
+}
+
 ColorScheme _scheme(Brightness brightness) {
   final base = ColorScheme.fromSeed(seedColor: Brand.violet, brightness: brightness);
   if (brightness == Brightness.light) {
@@ -39,12 +73,16 @@ ColorScheme _scheme(Brightness brightness) {
 }
 
 /// Gen Z look: nền tím mực, gradient hồng-tím, vàng cho hành động chính, bo tròn lớn.
-ThemeData buildAppTheme({required Brightness brightness}) {
-  final scheme = _scheme(brightness);
+ThemeData buildAppTheme({
+  required Brightness brightness,
+  AppPalette palette = AppPalette.lavender,
+}) {
+  final scheme = _paletteScheme(brightness, palette);
   const bubble = 28.0;
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    extensions: [if (palette != AppPalette.lavender) const CustomPalette()],
     visualDensity: VisualDensity.standard,
     scaffoldBackgroundColor: scheme.surface,
     appBarTheme: AppBarTheme(

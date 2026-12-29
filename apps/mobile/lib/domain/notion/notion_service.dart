@@ -220,6 +220,90 @@ class NotionService {
     }
   }
 
+  Future<Map<String, dynamic>> _postJson(
+      String token, String path, Map<String, dynamic> body) async {
+    final response = await _client.post(
+      Uri.parse('$_base/$path'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Notion-Version': _apiVersion,
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode(body),
+    );
+    if (response.statusCode != 200) {
+      throw NotionApiException(response.statusCode, _extractError(response.body));
+    }
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// Tạo database truyện trống cho người dùng mới. Nằm trong trang họ đã cấp
+  /// quyền; không có trang nào thì tạo một trang riêng tư tên Readscape.
+  Future<NotionDatabaseInfo> createLibraryDatabase({required String token}) async {
+    List<Map<String, dynamic>> text(String t) => [
+          {
+            'type': 'text',
+            'text': {'content': t},
+          },
+        ];
+    final found = await _postJson(token, 'search', {
+      'filter': {'property': 'object', 'value': 'page'},
+      'page_size': 50,
+    });
+    String? parent;
+    for (final p in (found['results'] as List).cast<Map<String, dynamic>>()) {
+      final type = p['parent']?['type'];
+      if (type == 'workspace' || type == 'page_id') {
+        parent = p['id'] as String;
+        break;
+      }
+    }
+    parent ??= (await _postJson(token, 'pages', {
+      'parent': {'type': 'workspace', 'workspace': true},
+      'properties': {
+        'title': {'title': text('Readscape')},
+      },
+    }))['id'] as String;
+
+    final database = await _postJson(token, 'databases', {
+      'parent': {'type': 'page_id', 'page_id': parent},
+      'title': text('Truyện của tôi'),
+      'properties': {
+        'Title': {'title': {}},
+        'Status': {'select': {}},
+        'Chapters': {'number': {}},
+        'URL': {'url': {}},
+        'Category': {'select': {}},
+        'Genres': {'multi_select': {}},
+      },
+    });
+    return NotionDatabaseInfo(id: database['id'] as String, title: 'Truyện của tôi');
+  }
+
+  /// Tạo một dòng mới trong database, trả về id của trang.
+  Future<String> createPage({
+    required String token,
+    required String databaseId,
+    required Map<String, dynamic> properties,
+  }) async {
+    final response = await _client.post(
+      Uri.parse('$_base/pages'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Notion-Version': _apiVersion,
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'parent': {'database_id': databaseId},
+        'properties': properties,
+      }),
+    );
+    if (response.statusCode != 200) {
+      throw NotionApiException(response.statusCode, _extractError(response.body));
+    }
+    return (jsonDecode(response.body) as Map<String, dynamic>)['id'] as String;
+  }
+
   /// Updates only the given properties on an existing page. Does not send page body/HTML.
   Future<void> updatePageProperties({
     required String token,

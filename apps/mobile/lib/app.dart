@@ -13,6 +13,9 @@ import 'presentation/splash_gate.dart';
 import 'presentation/notion/notion_sync_screen.dart';
 import 'presentation/shell.dart';
 import 'presentation/theme.dart';
+import 'lite.dart';
+import 'application/app_palette.dart';
+import 'presentation/lite/lite_home.dart';
 import 'presentation/welcome_gate.dart';
 
 class BlReaderApp extends ConsumerStatefulWidget {
@@ -102,13 +105,21 @@ class _BlReaderAppState extends ConsumerState<BlReaderApp> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ref.watch(paletteProvider);
     return MaterialApp(
+      // AMOLED chỉ có nền đen.
+      themeMode: palette == AppPalette.amoled ? ThemeMode.dark : ThemeMode.system,
       navigatorKey: _nav,
       title: 'Readscape',
       debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(brightness: Brightness.light),
-      darkTheme: buildAppTheme(brightness: Brightness.dark),
-      home: const SplashGate(child: WelcomeGate(child: AppShell())),
+      // Bản nhẹ dùng theme mặc định, không splash, không màn chào.
+      theme: kLite
+          ? ThemeData(colorSchemeSeed: Colors.indigo)
+          : buildAppTheme(brightness: Brightness.light, palette: palette),
+      darkTheme: kLite
+          ? ThemeData(colorSchemeSeed: Colors.indigo, brightness: Brightness.dark)
+          : buildAppTheme(brightness: Brightness.dark, palette: palette),
+      home: kLite ? const LiteHome() : const SplashGate(child: WelcomeGate(child: AppShell())),
     );
   }
 }

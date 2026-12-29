@@ -10,27 +10,44 @@ import 'status_badge.dart';
 
 /// Ô truyện dạng lưới: ảnh bìa lớn, trạng thái, số chap, nút đọc nhanh.
 class StoryTile extends ConsumerWidget {
-  const StoryTile({super.key, required this.story, required this.onTap, this.onOpenTab});
+  const StoryTile({
+    super.key,
+    required this.story,
+    required this.onTap,
+    this.onOpenTab,
+    this.onToggleFavorite,
+  });
 
   final Story story;
   final VoidCallback onTap;
-  final VoidCallback? onOpenTab;
+  final VoidCallback? onOpenTab, onToggleFavorite;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cover = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
     final chapter = story.lastReadChapter ?? story.currentChapter;
-    final label = (story.customStatusLabel ?? '').trim();
+    final total = story.totalChapters;
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final small = theme.textTheme.bodySmall;
+    final corner = BorderRadius.circular(20);
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(22),
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
+    // Kính mờ giả bằng nền trong: blur từng thẻ trong lưới sẽ giật.
+    return Material(
+      color: (dark ? const Color(0xFF24243A) : Colors.white).withValues(alpha: 0.82),
+      shape: RoundedRectangleBorder(
+        borderRadius: corner,
+        side: BorderSide(color: Colors.white.withValues(alpha: dark ? 0.12 : 0.9)),
+      ),
+      elevation: 2,
+      shadowColor: Colors.black26,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -38,81 +55,85 @@ class StoryTile extends ConsumerWidget {
                     CachedNetworkImage(
                       imageUrl: cover,
                       fit: BoxFit.cover,
-                      filterQuality: FilterQuality.high,
                       alignment: Alignment.topCenter,
                       placeholder: (_, _) => CoverArt(seed: story.title),
                       errorWidget: (_, _, _) => CoverArt(seed: story.title),
                     )
                   else
                     CoverArt(seed: story.title),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, Color(0xCC140A2B)],
-                        stops: [0.55, 1],
-                      ),
-                    ),
-                  ),
                   Positioned(
                     left: 8,
                     top: 8,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: Brand.ink.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(99),
+                        color: Brand.ink.withValues(alpha: 0.75),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: StatusBadge(status: story.status),
                     ),
                   ),
-                  if (story.favorite)
-                    const Positioned(
-                      right: 8,
-                      top: 8,
-                      child: Icon(Icons.favorite, size: 20, color: Color(0xFFFF4D8D)),
-                    ),
-                  if (chapter != null)
-                    Positioned(
-                      left: 10,
-                      bottom: 10,
-                      child: Text(
-                        'Chap $chapter${story.totalChapters != null ? ' / ${story.totalChapters}' : ''}',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+                  Positioned(
+                    right: 2,
+                    top: 2,
+                    child: IconButton(
+                      tooltip: story.favorite ? 'Bỏ yêu thích' : 'Yêu thích',
+                      onPressed: onToggleFavorite,
+                      style: IconButton.styleFrom(backgroundColor: Brand.ink.withValues(alpha: 0.55)),
+                      icon: Icon(
+                        story.favorite ? Icons.favorite : Icons.favorite_border,
+                        size: 20,
+                        color: story.favorite ? const Color(0xFFFF4D8D) : Colors.white,
                       ),
                     ),
+                  ),
                   if (onOpenTab != null)
                     Positioned(
-                      right: 8,
-                      bottom: 8,
-                      child: Semantics(
-                        button: true,
-                        label: 'Mở tab đọc',
-                        child: GestureDetector(
-                          onTap: onOpenTab,
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: const BoxDecoration(shape: BoxShape.circle, color: Brand.sun),
-                            child: const Icon(Icons.play_arrow_rounded, color: Brand.ink),
-                          ),
-                        ),
+                      right: 6,
+                      bottom: 6,
+                      child: IconButton.filled(
+                        tooltip: 'Mở tab đọc',
+                        onPressed: onOpenTab,
+                        style: IconButton.styleFrom(
+                            backgroundColor: Brand.sun, foregroundColor: Brand.ink),
+                        icon: const Icon(Icons.play_arrow_rounded),
                       ),
                     ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            story.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w700, height: 1.2),
-          ),
-          if (label.isNotEmpty)
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
-        ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(story.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 15, height: 1.2, fontWeight: FontWeight.w700)),
+                  Text(story.author ?? 'Chưa rõ tác giả',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                  Text(
+                    chapter == null
+                        ? 'Chưa đọc'
+                        : 'Chap $chapter${total != null ? ' / $total' : ''}',
+                    maxLines: 1,
+                    style: small?.copyWith(
+                        fontWeight: FontWeight.w700, color: theme.colorScheme.primary),
+                  ),
+                  if (chapter != null && total != null && total > 0) ...[
+                    const SizedBox(height: 4),
+                    LinearProgressIndicator(
+                      value: (chapter / total).clamp(0.0, 1.0),
+                      minHeight: 5,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

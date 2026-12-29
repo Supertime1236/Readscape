@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -26,6 +27,42 @@ class GoogleBackup {
   static Future<File> _account() async =>
       File('${(await getApplicationSupportDirectory()).path}/google_account');
 
+  /// Link ảnh đại diện Google, null nếu là khách.
+  static final avatar = ValueNotifier<String?>(null);
+
+  static Future<File> _photo() async =>
+      File('${(await getApplicationSupportDirectory()).path}/google_photo');
+
+  static Future<void> _setAvatar(String? url) async {
+    if (url == null) return;
+    await (await _photo()).writeAsString(url);
+    avatar.value = url;
+  }
+
+  /// Đọc ảnh đã lưu; người đăng nhập từ trước thì hỏi Drive, không hiện hộp thoại.
+  static Future<void> loadAvatar() async {
+    try {
+      final file = await _photo();
+      if (await file.exists()) {
+        avatar.value = await file.readAsString();
+        return;
+      }
+      if (await email() == null) return;
+      await _init();
+      final auth = await GoogleSignIn.instance.authorizationClient
+          .authorizationForScopes(_scopes);
+      if (auth == null) return;
+      final res = await http.get(
+        Uri.parse('https://www.googleapis.com/drive/v3/about?fields=user(photoLink)'),
+        headers: _auth(auth.accessToken),
+      );
+      _check(res);
+      await _setAvatar((jsonDecode(res.body) as Map)['user']?['photoLink'] as String?);
+    } catch (_) {
+      // Chưa lấy được ảnh thì giữ icon mặc định.
+    }
+  }
+
   /// Email đang đăng nhập, null nếu là khách.
   static Future<String?> email() async {
     final file = await _account();
@@ -48,6 +85,7 @@ class GoogleBackup {
     }
     // Chỉ ghi sau khi khôi phục thành công.
     await (await _account()).writeAsString(user.email);
+    await _setAvatar(user.photoUrl);
     await _write(token, await repo.exportLibraryJson(), id);
   }
 
@@ -71,6 +109,9 @@ class GoogleBackup {
   }
 
   static Future<void> disconnect() async {
+    final photo = await _photo();
+    if (await photo.exists()) await photo.delete();
+    avatar.value = null;
     final file = await _account();
     if (await file.exists()) await file.delete();
     await _init();

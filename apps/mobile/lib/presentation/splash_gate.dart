@@ -17,7 +17,7 @@ class SplashGate extends StatefulWidget {
 class _SplashGateState extends State<SplashGate> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2800),
+    duration: const Duration(milliseconds: 1900),
   );
   bool _started = false;
   bool _gone = false;
@@ -76,7 +76,7 @@ class _Splash extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const name = 'Readscape';
-    final drop = _seg(t, 0.05, 0.4, Curves.elasticOut);
+    final drop = _seg(t, 0.05, 0.4, Curves.easeOutBack);
     final shimmer = _seg(t, 0.6, 0.8, Curves.easeInOut);
     final tag = _seg(t, 0.55, 0.72, Curves.easeOut);
     final open = _seg(t, 0.84, 1, Curves.easeInCubic);
@@ -239,7 +239,7 @@ class _Sky extends CustomPainter {
     final burst = _seg(t, 0.18, 0.9, Curves.easeOutCubic);
     if (burst > 0) {
       const colors = [Brand.sun, Brand.sky, Brand.magenta, Colors.white];
-      for (var i = 0; i < 70; i++) {
+      for (var i = 0; i < 36; i++) {
         final angle = i * 2.39996; // góc vàng: rải đều
         final far = 90 + (i * 37 % 100) / 100 * size.height * 0.5;
         final at = center + Offset(math.cos(angle), math.sin(angle)) * (far * burst);

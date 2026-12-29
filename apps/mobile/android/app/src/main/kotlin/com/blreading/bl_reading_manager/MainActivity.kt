@@ -36,8 +36,29 @@ class MainActivity : FlutterActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "readscape/widget")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "takeResume" -> {
+                        val resume = intent?.getBooleanExtra("resume", false) == true
+                        intent?.removeExtra("resume")
+                        result.success(resume)
+                    }
+                    "setStory" -> {
+                        ResumeWidget.save(this, call.arguments as? String ?: "")
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         readerChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "readscape/reader")
         readerChannel?.setMethodCallHandler { call, result ->

@@ -317,8 +317,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       _hideAds = prefs.getBool(_hideAdsKey) ?? true;
-      _cleanReader = prefs.getBool(_cleanReaderKey) ?? false;
-      _autoScrollSpeed = (prefs.getInt(_autoScrollSpeedKey) ?? 2).clamp(1, 3);
+      _tapScroll = prefs.getBool(_tapScrollKey) ?? true;
+      _readStoryPrefs(prefs);
       if (mounted) setState(() {});
     } catch (_) {}
   }
@@ -337,12 +337,29 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     } catch (_) {}
   }
 
+  static const _tapScrollKey = 'bl_tap_scroll';
+  bool _tapScroll = true;
+
+  // Mỗi truyện nhớ riêng; chưa chỉnh lần nào thì theo lựa chọn gần nhất.
+  String _own(String key) => '${key}_${_activeStory.id}';
+
+  void _readStoryPrefs(SharedPreferences prefs) {
+    _cleanReader = prefs.getBool(_own(_cleanReaderKey)) ??
+        prefs.getBool(_cleanReaderKey) ??
+        false;
+    _autoScrollSpeed = (prefs.getInt(_own(_autoScrollSpeedKey)) ??
+            prefs.getInt(_autoScrollSpeedKey) ??
+            2)
+        .clamp(1, 3);
+  }
+
   Future<void> _saveHideAds(bool v) => _saveBoolPref(_hideAdsKey, v);
 
   void _toggleCleanReader() {
     final next = !_cleanReader;
     setState(() => _cleanReader = next);
     _saveBoolPref(_cleanReaderKey, next);
+    _saveBoolPref(_own(_cleanReaderKey), next);
     _js('window.__blr&&window.__blr.setClean($next)');
   }
 
@@ -358,6 +375,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       _autoScrolling = true;
     });
     _saveIntPref(_autoScrollSpeedKey, speed);
+    _saveIntPref(_own(_autoScrollSpeedKey), speed);
     _js('window.__blr&&window.__blr.setAutoScroll($speed)');
   }
 
@@ -508,7 +526,15 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       'window.__blrAutoScroll=${_autoScrolling ? _autoScrollSpeed : 0};',
     );
     _js(readerPageScript);
+    _js('window.__blrTap=$_tapScroll;$_tapScript');
   }
+
+  /// Chạm nửa dưới màn hình (không trúng link, nút) thì xuống một đoạn.
+  static const _tapScript = 'if(!window.__blrTapOn){window.__blrTapOn=1;'
+      'document.addEventListener("click",function(e){'
+      'if(!window.__blrTap||e.clientY<innerHeight/2||'
+      'e.target.closest("a,button,input,select,textarea,label,video,[onclick],[role=button]"))return;'
+      'window.scrollBy({top:innerHeight*0.8,behavior:"smooth"});});}';
 
   int? _chapterOf(String url) {
     try {
@@ -971,6 +997,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (byUrl != null && byUrl.id != _activeStory.id) {
       setState(() {
         _activeStory = byUrl;
+        SharedPreferences.getInstance().then(_readStoryPrefs);
         _toast = 'Đã chuyển sang theo dõi "${byUrl.title}".';
         _pendingChapter = null;
       });
@@ -1104,6 +1131,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       if (!mounted) return;
       setState(() {
         _activeStory = saved.story;
+      SharedPreferences.getInstance().then(_readStoryPrefs);
         _pendingChapter = null;
         _toast = saved.message == null
             ? 'Đã lưu chapter $chapter.'
@@ -1166,6 +1194,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
           );
           if (mounted) {
             _activeStory = saved.story;
+      SharedPreferences.getInstance().then(_readStoryPrefs);
             ref.read(activeStoryIdProvider.notifier).state = saved.story.id;
           }
         }
@@ -1290,6 +1319,21 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
           ],
         ),
         actions: [
+          // Thời gian đã đọc trong phiên này.
+          Center(
+            child: ValueListenableBuilder<int>(
+              valueListenable: _readSeconds,
+              builder: (_, total, _) => Text(
+                '${(total ~/ 60).toString().padLeft(2, '0')}:'
+                '${(total % 60).toString().padLeft(2, '0')}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: _cleanReader ? 'Thoát chế độ chỉ xem ảnh' : 'Chỉ xem ảnh truyện',
             icon: Icon(
@@ -1326,6 +1370,15 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
             ),
             onSelected: (action) => action(),
             itemBuilder: (_) => [
+              CheckedPopupMenuItem(
+                checked: _tapScroll,
+                value: () {
+                  setState(() => _tapScroll = !_tapScroll);
+                  _saveBoolPref(_tapScrollKey, _tapScroll);
+                  _js('window.__blrTap=$_tapScroll');
+                },
+                child: const Text('Chạm nửa dưới để cuộn'),
+              ),
               PopupMenuItem(
                 value: () => _downloadChapter(),
                 child: const Text('Tải chap để đọc ngoại tuyến'),
@@ -1440,38 +1493,9 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
                     ),
                   ),
                 ),
-                // Thời gian đã đọc trong phiên này.
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: IgnorePointer(
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: _readSeconds,
-                      builder: (_, total, _) => DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          child: Text(
-                            '⏱ ${(total ~/ 60).toString().padLeft(2, '0')}:'
-                            '${(total % 60).toString().padLeft(2, '0')}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
                 if (_resumeRatio != null)
                   Positioned(
-                    top: 44,
+                    top: 8,
                     right: 8,
                     child: FilledButton.tonalIcon(
                       onPressed: () {

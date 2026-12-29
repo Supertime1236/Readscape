@@ -18,6 +18,17 @@
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules">
+        <receiver
+            android:name=".ResumeWidget"
+            android:label="Đọc tiếp"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/resume_widget_info"/>
+        </receiver>
         <service
             android:name=".QuickReadOverlayService"
             android:enabled="true"

@@ -21,6 +21,8 @@ import '../reading/in_app_browser_screen.dart';
 import '../reading/offline_library_screen.dart';
 import 'character_profile_screen.dart';
 import 'cover_picker_screen.dart';
+import '../../application/cover_providers.dart';
+import '../widgets/cover_tint.dart';
 
 List<String> extractCharacterNamesFromAi(String rawText) {
   final names = rawText
@@ -107,8 +109,20 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
     final characters = ref.watch(_characters(widget.storyId));
     final sessions = ref.watch(_sessions(widget.storyId));
 
-    return Scaffold(
+    final coverUrl = ref.watch(storyCoverProvider(story.coverKey)).valueOrNull;
+    final tint = coverUrl == null
+        ? null
+        : ref
+            .watch(coverSchemeProvider((coverUrl, Theme.of(context).brightness)))
+            .valueOrNull;
+
+    // Cả trang chi tiết đổi màu theo bìa đang xem.
+    return Theme(
+      data: Theme.of(context).copyWith(colorScheme: tint),
+      child: Scaffold(
+      backgroundColor: tint?.surface,
       appBar: AppBar(
+        backgroundColor: tint?.surface,
         title: Text(story.title),
         actions: [
           StoryLinkMenu(story: story),
@@ -121,6 +135,19 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
           IconButton(
             icon: const Icon(Icons.delete_outline),
             onPressed: () async {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text('Xoá "${story.title}"?'),
+                  content: const Text('Ghi chú, nhân vật, cảnh đã lưu và lịch sử của bộ này '
+                      'cũng bị xoá. Không thể hoàn tác.'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+                    FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xoá')),
+                  ],
+                ),
+              );
+              if (ok != true || !context.mounted) return;
               await ref.read(libraryControllerProvider.notifier).delete(story.id);
               if (context.mounted) Navigator.pop(context);
             },
@@ -333,6 +360,7 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
           AiAssistantPanel(story: story),
         ],
       ),
+    ),
     );
   }
 
@@ -875,11 +903,13 @@ class _NotesField extends ConsumerStatefulWidget {
 class _NotesFieldState extends ConsumerState<_NotesField> {
   late final TextEditingController _controller;
   Timer? _debounce;
+  late final _library = ref.read(libraryControllerProvider.notifier);
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.story.notes ?? '');
+    _library; // lấy sẵn, vì trong dispose không dùng được ref
   }
 
   @override
@@ -893,6 +923,10 @@ class _NotesFieldState extends ConsumerState<_NotesField> {
 
   @override
   void dispose() {
+    // Thoát ngay sau khi gõ: lưu nốt chữ cuối thay vì bỏ.
+    if (_debounce?.isActive ?? false) {
+      _library.save(widget.story.copyWith(notes: _controller.text));
+    }
     _debounce?.cancel();
     _controller.dispose();
     super.dispose();
