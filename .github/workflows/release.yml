@@ -2,28 +2,154 @@
 name: Release APK
 
 on:
-  # Giữ khả năng phát hành thủ công bằng Git tag như trước.
   push:
+    branches:
+      - master
     tags:
       - 'v*'
-
-  # Cho phép workflow Apply Patch gọi workflow này.
-  workflow_call:
-    inputs:
-      version:
-        description: "Release version without v prefix"
-        required: true
-        type: string
-      source_sha:
-        description: "Commit SHA containing applied patch"
-        required: true
-        type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: readscape-release
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+
+    outputs:
+      should_release: ${{ steps.prepare.outputs.should_release }}
+      version: ${{ steps.prepare.outputs.version }}
+      source_sha: ${{ steps.prepare.outputs.source_sha }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect and apply patch
+        id: prepare
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          SHOULD_RELEASE=false
+          VERSION=""
+          SOURCE_SHA="$EVENT_SHA"
+
+          # Case 1: Release triggered by Git tag
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="${REF_NAME#v}"
+
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid release tag: $REF_NAME"
+              exit 1
+            fi
+
+            SHOULD_RELEASE=true
+
+          # Case 2: Push to master
+          elif [ "$EVENT_NAME" = "push" ]; then
+
+            PATCHES="$(git diff --name-only \
+              "$EVENT_BEFORE" "$EVENT_SHA" \
+              -- 'patches/inbox/*.patch')"
+
+            COUNT="$(printf '%s\n' "$PATCHES" | grep -c . || true)"
+
+            # Normal commit: do not build APK
+            if [ "$COUNT" -eq 0 ]; then
+              echo "No patch uploaded. Skipping release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "version=" >> "$GITHUB_OUTPUT"
+              echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            if [ "$COUNT" -ne 1 ]; then
+              echo "Expected exactly one uploaded patch."
+              exit 1
+            fi
+
+            PATCH_FILE="$PATCHES"
+
+            if [[ ! "$PATCH_FILE" =~ ^patches/inbox/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?\.patch$ ]]; then
+              echo "Invalid patch path: $PATCH_FILE"
+              exit 1
+            fi
+
+            if [ ! -f "$PATCH_FILE" ]; then
+              echo "Patch file not found: $PATCH_FILE"
+              exit 1
+            fi
+
+            BASENAME="$(basename "$PATCH_FILE")"
+            VERSION="${BASENAME%.patch}"
+            VERSION="${VERSION#v}"
+
+            if git ls-remote --tags origin "refs/tags/v${VERSION}" | grep -q .; then
+              echo "Release tag v${VERSION} already exists."
+              exit 1
+            fi
+
+            echo "Applying $PATCH_FILE"
+
+            # Try normal apply first, then 3-way if needed.
+            if git apply --check "$PATCH_FILE"; then
+              git apply "$PATCH_FILE"
+            else
+              if ! git apply --3way "$PATCH_FILE"; then
+                echo "::error::Patch could not be applied."
+                git status --short
+                exit 1
+              fi
+            fi
+
+            rm "$PATCH_FILE"
+
+            git config user.name "github-actions[bot]"
+            git config user.email \
+              "41898282+github-actions[bot]@users.noreply.github.com"
+
+            git add -A
+
+            if git diff --cached --quiet; then
+              echo "Patch produced no changes."
+              exit 1
+            fi
+
+            git commit -m "Apply patch: v${VERSION}"
+
+            git push origin HEAD:master
+
+            SOURCE_SHA="$(git rev-parse HEAD)"
+
+            SHOULD_RELEASE=true
+
+          else
+            echo "Unsupported event."
+            exit 1
+          fi
+
+          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+
+          echo "Release version: $VERSION"
+          echo "Source commit: $SOURCE_SHA"
+
   apk:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+
     runs-on: ubuntu-latest
 
     defaults:
@@ -31,40 +157,10 @@ jobs:
         working-directory: apps/mobile
 
     steps:
-      - name: Resolve release version
-        id: meta
-        shell: bash
-        working-directory: .
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-          INPUT_SHA: ${{ inputs.source_sha }}
-          REF_NAME: ${{ github.ref_name }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-
-          if [ "$EVENT_NAME" = "workflow_call" ]; then
-            VERSION="$INPUT_VERSION"
-            SOURCE_SHA="$INPUT_SHA"
-          else
-            VERSION="${REF_NAME#v}"
-            SOURCE_SHA="$EVENT_SHA"
-          fi
-
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid version: $VERSION"
-            exit 1
-          fi
-
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-
       - name: Checkout source
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.meta.outputs.source_sha }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
           fetch-depth: 0
 
       - name: Setup Java
@@ -116,8 +212,7 @@ jobs:
       - name: Build Full and Lite APK
         env:
           READSCAPE_AI_TOKEN: ${{ secrets.READSCAPE_AI_TOKEN }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          BUILD_SHA: ${{ steps.meta.outputs.source_sha }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
 
@@ -145,9 +240,9 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          target_commitish: ${{ steps.meta.outputs.source_sha }}
+          tag_name: v${{ needs.prepare.outputs.version }}
+          target_commitish: ${{ needs.prepare.outputs.source_sha }}
           files: |
-            apps/mobile/readscape-v${{ steps.meta.outputs.version }}.apk
-            apps/mobile/readscape_lite-v${{ steps.meta.outputs.version }}.apk
+            apps/mobile/readscape-v${{ needs.prepare.outputs.version }}.apk
+            apps/mobile/readscape_lite-v${{ needs.prepare.outputs.version }}.apk
           generate_release_notes: true
