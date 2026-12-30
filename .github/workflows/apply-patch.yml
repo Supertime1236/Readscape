@@ -8,6 +8,13 @@ on:
     paths:
       - 'patches/inbox/*.patch'
 
+  workflow_dispatch:
+    inputs:
+      patch_file:
+        description: 'Path to patch file in patches/inbox/'
+        required: true
+        type: string
+
 permissions:
   contents: write
 
@@ -35,35 +42,37 @@ jobs:
         run: |
           set -euo pipefail
 
-          PATCHES="$(git diff-tree \
-            --no-commit-id \
-            --name-only \
-            -r "$GITHUB_SHA" \
-            -- 'patches/inbox/*.patch')"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            PATCH_FILE="${{ inputs.patch_file }}"
+          else
+            PATCHES="$(git diff-tree \
+              --no-commit-id \
+              --name-only \
+              -r "$GITHUB_SHA" \
+              -- 'patches/inbox/*.patch')"
 
-          COUNT="$(printf '%s\n' "$PATCHES" | grep -c . || true)"
+            COUNT="$(printf '%s\n' "$PATCHES" | grep -c . || true)"
 
-          if [ "$COUNT" -ne 1 ]; then
-            echo "Expected exactly one uploaded patch."
+            if [ "$COUNT" -ne 1 ]; then
+              echo "Expected exactly one uploaded patch."
+              exit 1
+            fi
+
+            PATCH_FILE="$PATCHES"
+          fi
+
+          if [[ ! "$PATCH_FILE" =~ ^patches/inbox/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?\.patch$ ]]; then
+            echo "Invalid patch path: $PATCH_FILE"
             exit 1
           fi
 
-          PATCH_FILE="$PATCHES"
-
           if [ ! -f "$PATCH_FILE" ]; then
-            echo "Patch file not found."
+            echo "Patch file not found: $PATCH_FILE"
             exit 1
           fi
 
           BASENAME="$(basename "$PATCH_FILE")"
           VERSION="${BASENAME%.patch}"
-
-          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid patch filename: $BASENAME"
-            echo "Expected: v1.0.6.patch"
-            exit 1
-          fi
-
           VERSION="${VERSION#v}"
 
           if git ls-remote --tags origin "refs/tags/v${VERSION}" | grep -q .; then
@@ -71,10 +80,14 @@ jobs:
             exit 1
           fi
 
-          echo "Applying $PATCH_FILE"
+          echo "Applying $PATCH_FILE using Git 3-way..."
 
-          git apply --check "$PATCH_FILE"
-          git apply "$PATCH_FILE"
+          if ! git apply --3way "$PATCH_FILE"; then
+            echo "::error::Patch could not be applied cleanly."
+            git status --short
+            git diff --check || true
+            exit 1
+          fi
 
           rm "$PATCH_FILE"
 
