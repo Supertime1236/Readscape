@@ -90,7 +90,9 @@ ThemeData buildAppTheme({
   final field = OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: edge);
   // Vệt sáng kính phủ lên mọi nút đặc.
   Widget sheen(BuildContext c, Set<WidgetState> _, Widget? child) =>
-      DecoratedBox(decoration: BoxDecoration(gradient: glassSheen(c)), child: child);
+      DecoratedBox(
+          decoration: ShapeDecoration(shape: const StadiumBorder(), gradient: glassSheen(c)),
+          child: child);
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,

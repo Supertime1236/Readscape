@@ -5,6 +5,7 @@ import 'ad_hosts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -317,7 +318,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       _hideAds = prefs.getBool(_hideAdsKey) ?? true;
-      _dim = (prefs.getInt(_dimKey) ?? 0).clamp(0, 2);
+      _dim = (prefs.getInt(_dimKey) ?? 0).clamp(0, 1);
       _tapScroll = prefs.getBool(_tapScrollKey) ?? true;
       _readStoryPrefs(prefs);
       if (mounted) setState(() {});
@@ -670,6 +671,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         }
       } else if (m['t'] == 'chapters') {
         _showChapters(m['list'] as List? ?? const []);
+      } else if (m['t'] == 'img') {
+        _sendImage('${m['src']}', url);
       } else if (m['t'] == 'images' && _awaitingImages) {
         _awaitingImages = false;
         _finishDownload([
@@ -1221,12 +1224,30 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (mounted) Navigator.of(context).pop();
   }
 
-  int _dim = 0; // nền trắng trong ảnh: 0 giữ nguyên, 1 xám, 2 xám đen
+  int _dim = 0; // nền trắng trong ảnh: 0 giữ nguyên, 1 đen
   static const _dimKey = 'bl_dim_white';
-  static const _dimLabels = ['Tắt', 'Xám', 'Xám đen'];
+  static const _dimLabels = ['Tắt', 'Đen'];
+
+  /// Tải ảnh hộ trang web: canvas của trang không đọc được ảnh từ máy chủ khác.
+  Future<void> _sendImage(String src, String referer) async {
+    var data = '';
+    try {
+      final uri = Uri.parse(src);
+      if (uri.scheme == 'http' || uri.scheme == 'https') {
+        final res = await http.get(uri, headers: {'Referer': referer}).timeout(
+            const Duration(seconds: 15));
+        if (res.statusCode == 200 && res.bodyBytes.length < 12 << 20) {
+          data = base64Encode(res.bodyBytes);
+        }
+      }
+    } catch (_) {
+      // Không tải được thì giữ ảnh gốc.
+    }
+    if (mounted) _js('window.__blr&&window.__blr.gotImage(${jsonEncode(src)},"$data")');
+  }
 
   void _cycleDim() {
-    setState(() => _dim = (_dim + 1) % 3);
+    setState(() => _dim = (_dim + 1) % 2);
     _saveIntPref(_dimKey, _dim);
     _js('window.__blr&&window.__blr.setDim($_dim)');
   }

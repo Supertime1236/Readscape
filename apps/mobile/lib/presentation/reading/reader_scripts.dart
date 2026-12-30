@@ -281,6 +281,7 @@ const readerPageScript = readerEarlyScript +
 
   function sweep() {
     sweepT = null;
+    nextDim();
     if (runs > 150) return;
     var imgs = document.images;
     if (!window.__blrNoAds) {
@@ -612,25 +613,104 @@ const readerPageScript = readerEarlyScript +
     post({ t: 'chapters', url: location.href, list: out });
   };
 
-  // ---- white areas in images -> dark gray (SVG filter, per pixel) ---------
-  // A filter (not canvas) so it also works on images from other hosts.
+  // ---- white page background in images -> black ----------------------------
+  // Only white connected to the left/right edges is background, so speech
+  // bubbles, eyes and clothes stay white.
+  function blacken(d, w, h) {
+    var n = w * h, mark = new Uint8Array(n), st = new Int32Array(n), top = 0, count = 0;
+    function white(p) { var k = p * 4; return d[k] >= 238 && d[k + 1] >= 238 && d[k + 2] >= 238; }
+    function push(p, v) { if (!mark[p] && (v === 2 || white(p))) { mark[p] = v; st[top++] = p; } }
+    function around(p, v) {
+      var x = p % w;
+      if (x > 0) push(p - 1, v);
+      if (x < w - 1) push(p + 1, v);
+      if (p >= w) push(p - w, v);
+      if (p < n - w) push(p + w, v);
+    }
+    for (var y = 0; y < h; y++) { push(y * w, 1); push(y * w + w - 1, 1); }
+    while (top) { count++; around(st[--top], 1); }
+    if (count < n * 0.05) return false;
+    // Small blobs floating on the background are loose text: lighten so it stays readable.
+    var lim = Math.round(w * 0.08);
+    for (var s0 = 0; s0 < n; s0++) {
+      if (mark[s0]) continue;
+      var list = [], x0 = w, x1 = 0, y0 = h, y1 = 0;
+      push(s0, 2);
+      while (top) {
+        var p = st[--top], px = p % w, py = (p / w) | 0;
+        if (px < x0) x0 = px;
+        if (px > x1) x1 = px;
+        if (py < y0) y0 = py;
+        if (py > y1) y1 = py;
+        if (list.length <= lim * lim) list.push(p);
+        around(p, 2);
+      }
+      if (x1 - x0 > lim || y1 - y0 > lim) continue;
+      for (var i = 0; i < list.length; i++) {
+        var k = list[i] * 4, r = d[k], g = d[k + 1], b = d[k + 2];
+        if (Math.max(r, g, b) - Math.min(r, g, b) < 40) { d[k] = 255 - r; d[k + 1] = 255 - g; d[k + 2] = 255 - b; }
+      }
+    }
+    for (var q = 0; q < n; q++) if (mark[q] === 1) d[q * 4] = d[q * 4 + 1] = d[q * 4 + 2] = 0;
+    return true;
+  }
+  var dimOn = false, dimImg = null, dimSrc = '', dimT = null;
+  function undim(img) {
+    img.style.removeProperty('content');
+    img.removeAttribute('data-blr-dark');
+  }
+  // One image at a time, closest to the screen first.
+  function nextDim() {
+    if (!dimOn || dimImg) return;
+    var best = null, dist = Infinity, src = '';
+    Array.prototype.forEach.call(document.images, function (i) {
+      if (!i.complete || i.naturalWidth < 300 || i.naturalHeight < 200 || isGifImg(i)) return;
+      var u = realUrl(i);
+      if (!u || i.getAttribute('data-blr-dark') === u) return;
+      var r = i.getBoundingClientRect(), far = Math.abs(r.top);
+      if (r.width && far < dist) { best = i; dist = far; src = u; }
+    });
+    if (!best) return;
+    if (best.hasAttribute('data-blr-dark')) undim(best);
+    dimImg = best;
+    dimSrc = src;
+    dimT = setTimeout(function () { B.gotImage(src, ''); }, 20000);
+    post({ t: 'img', url: location.href, src: src });
+  }
+  B.gotImage = function (src, data) {
+    var img = dimImg;
+    if (!img || src !== dimSrc) return;
+    clearTimeout(dimT);
+    img.setAttribute('data-blr-dark', src);
+    function done() { dimImg = null; setTimeout(nextDim, 0); }
+    if (!data || !dimOn) return done();
+    var im = new Image();
+    im.onerror = done;
+    im.onload = function () {
+      try {
+        var w = im.naturalWidth, h = im.naturalHeight;
+        if (w * h > 24e6) return done();
+        var c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        var g = c.getContext('2d');
+        g.drawImage(im, 0, 0);
+        var pix = g.getImageData(0, 0, w, h);
+        if (!blacken(pix.data, w, h)) return done();
+        g.putImageData(pix, 0, 0);
+        c.toBlob(function (blob) {
+          // CSS content keeps src untouched, so downloads still see the real link.
+          if (blob && dimOn) img.style.setProperty('content', 'url("' + URL.createObjectURL(blob) + '")', 'important');
+          done();
+        }, 'image/jpeg', 0.92);
+      } catch (e) { done(); }
+    };
+    im.src = 'data:image/png;base64,' + data;
+  };
   B.setDim = function (level) {
-    var old = document.getElementById('blr-dim');
-    if (old) old.remove();
-    if (!level) return;
-    var step = 'type="discrete" tableValues="0 0 0 0 0 0 0 0 1"';
-    var box = document.createElement('div');
-    box.id = 'blr-dim';
-    box.innerHTML = '<svg width="0" height="0" style="position:absolute">'
-      + '<filter id="blr-dimf" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">'
-      + '<feComponentTransfer in="SourceGraphic"><feFuncR ' + step + '/><feFuncG ' + step + '/><feFuncB ' + step + '/></feComponentTransfer>'
-      + '<feColorMatrix result="white" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 -2"/>'
-      + '<feFlood flood-color="' + (level === 2 ? '#484848' : '#747474') + '"/>'
-      + '<feComposite in2="white" operator="in" result="gray"/>'
-      + '<feComposite in="gray" in2="SourceGraphic" operator="atop"/>'
-      + '</filter></svg><style>img{filter:url(#blr-dimf)!important}</style>';
-    // Outside <body>: Clean Reader hides body children.
-    document.documentElement.appendChild(box);
+    dimOn = !!level;
+    if (!dimOn) Array.prototype.forEach.call(document.querySelectorAll('img[data-blr-dark]'), undim);
+    nextDim();
   };
 
   function sweepSoon() { if (!sweepT) sweepT = setTimeout(sweep, 350); }

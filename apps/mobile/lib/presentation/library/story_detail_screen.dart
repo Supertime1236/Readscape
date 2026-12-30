@@ -120,10 +120,8 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
     // Cả trang chi tiết đổi màu theo bìa đang xem.
     return Theme(
       data: Theme.of(context).copyWith(colorScheme: tint),
-      child: Scaffold(
-      backgroundColor: tint?.surface,
+      child: GlassBackground(child: Scaffold(
       appBar: AppBar(
-        backgroundColor: tint?.surface,
         title: Text(story.title),
         actions: [
           StoryLinkMenu(story: story),
@@ -361,7 +359,7 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
           AiAssistantPanel(story: story),
         ],
       ),
-    ),
+    )),
     );
   }
 

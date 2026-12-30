@@ -111,9 +111,15 @@ class HomeScreen extends ConsumerWidget {
                   ),
                 ],
               ),
-              if (series.isNotEmpty) ...[
+              // AniList lỗi/rỗng thì lấy truyện vừa ra chap, để khung nổi bật không biến mất.
+              if (series.isNotEmpty || latest.isNotEmpty) ...[
                 const _Title('Truyện mới cho bạn'),
-                _Featured(series.first),
+                _Featured(series.isNotEmpty
+                    ? series.first
+                    : NewSeries(
+                        title: latest.first.title,
+                        imageUrl: latest.first.imageUrl,
+                        url: latest.first.url)),
                 if (series.length > 1) ...[
                   const SizedBox(height: 10),
                   SizedBox(
