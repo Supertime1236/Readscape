@@ -347,7 +347,8 @@ class LocalAIProvider implements AIProvider {
 
 /// OpenAI-compatible `/chat/completions`. Endpoint + key always come from Settings.
 class CloudAIProvider implements AIProvider {
-  CloudAIProvider({required this.endpoint, this.apiKey, this.model, http.Client? client})
+  CloudAIProvider(
+      {required this.endpoint, this.apiKey, this.model, this.taskModel, http.Client? client})
       : _client = client ?? http.Client();
 
   final String endpoint;
@@ -355,11 +356,15 @@ class CloudAIProvider implements AIProvider {
   final String? model;
   final http.Client _client;
 
+  /// Model riêng theo tác vụ ('summary' hoặc 'chat'); null/rỗng thì dùng [model].
+  final Future<String?> Function(String task)? taskModel;
+
   @override
   String get id => 'cloud';
 
   @override
   Future<AIAnswer> generateSummary(AIContext context) => _complete(
+        task: 'summary',
         system: _systemPrompt(context),
         user: 'Tóm tắt ngắn gọn những gì tôi đã đọc, chỉ dựa trên notes dưới đây. '
             'Không thêm tình tiết tôi chưa cung cấp.\n\nNotes: ${context.notes ?? '(trống)'}'
@@ -368,6 +373,7 @@ class CloudAIProvider implements AIProvider {
 
   @override
   Future<AIAnswer> generateRecap(AIContext context) => _complete(
+        task: 'summary',
         system: _systemPrompt(context),
         user: 'Viết đoạn recap 2-5 dòng trước khi đọc chapter ${context.currentChapter + 1}, '
             'dựa trên notes và danh sách nhân vật. Không bịa thêm sự kiện.\n\n'
@@ -399,6 +405,7 @@ class CloudAIProvider implements AIProvider {
       return AIAnswer(text: context.guard.refusalMessage(), blocked: true, providerId: id);
     }
     return _complete(
+        task: 'chat',
       system: '${_systemPrompt(context)} Nếu câu hỏi liên quan tới nội dung sau chapter '
           '${context.spoilerBoundary}, hãy từ chối trả lời thay vì đoán.',
       user: '$question\n\nNotes tôi đã ghi: ${context.notes ?? '(trống)'}${_bookmarkBlock(context)}',
@@ -407,6 +414,7 @@ class CloudAIProvider implements AIProvider {
 
   @override
   Future<AIAnswer> generateReadingSuggestion(AIContext context) => _complete(
+        task: 'chat',
         system: _systemPrompt(context),
         user: 'Viết 1 câu ngắn gợi ý tôi tiếp tục đọc "${context.story}" từ chapter '
             '${context.currentChapter + 1}, thân thiện, tiếng Việt, không spoil.',
@@ -419,10 +427,12 @@ class CloudAIProvider implements AIProvider {
       'Bạn không có nội dung chapter thật, chỉ có ghi chú người dùng. '
       'Trả lời ngắn gọn bằng tiếng Việt.';
 
-  Future<AIAnswer> _complete({required String system, required String user}) async {
+  Future<AIAnswer> _complete(
+      {required String system, required String user, String? task}) async {
     final key = apiKey?.trim() ?? '';
     final url = endpoint.trim();
-    final effectiveModel = (model ?? '').trim();
+    final override = task == null ? null : (await taskModel?.call(task))?.trim();
+    final effectiveModel = (override == null || override.isEmpty ? model ?? '' : override).trim();
     if (key.isEmpty || url.isEmpty) {
       return const AIAnswer(
         text: 'Cloud AI chưa cấu hình. Thêm Endpoint / API Key / Model trong Cài đặt, hoặc dùng preset Groq.',

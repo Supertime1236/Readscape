@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -156,7 +157,16 @@ final aiServiceProvider = Provider<AIService>((ref) {
   final ai = effectiveAi(settings);
   return AIService({
     'local': LocalAIProvider(),
-    'cloud': CloudAIProvider(endpoint: ai.endpoint, apiKey: ai.apiKey, model: ai.model),
+    'cloud': CloudAIProvider(
+      endpoint: ai.endpoint,
+      apiKey: ai.apiKey,
+      model: ai.model,
+      // AI dựng sẵn tự chọn model trên Worker, chỉ key riêng mới đổi được.
+      taskModel: ai.model == kBuiltinAiModel
+          ? null
+          : (task) async =>
+              (await SharedPreferences.getInstance()).getString('ai_model_$task'),
+    ),
   });
 });
 

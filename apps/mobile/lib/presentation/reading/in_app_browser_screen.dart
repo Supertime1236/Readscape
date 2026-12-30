@@ -21,6 +21,7 @@ import '../../domain/models/story.dart';
 import '../../domain/services/offline_service.dart';
 import '../../domain/services/url_import_service.dart';
 import 'reader_scripts.dart';
+import 'reading_tone.dart';
 
 /// Resolves the active chapter of a WebView page from its [url], [pageTitle],
 /// and optional DOM [pageHeading], marking [isReliable] when confidence meets
@@ -320,6 +321,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       _hideAds = prefs.getBool(_hideAdsKey) ?? true;
       _dim = (prefs.getInt(_dimKey) ?? 0).clamp(0, 1);
       _tapScroll = prefs.getBool(_tapScrollKey) ?? true;
+      _tone = await ReadingTone.load();
+      _applyTone();
       _readStoryPrefs(prefs);
       if (mounted) setState(() {});
     } catch (_) {}
@@ -529,6 +532,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     );
     _js(readerPageScript);
     _js('window.__blr&&window.__blr.setDim($_dim)');
+    _applyTone();
     _js('window.__blrTap=$_tapScroll;$_tapScript');
   }
 
@@ -1246,6 +1250,16 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (mounted) _js('window.__blr&&window.__blr.gotImage(${jsonEncode(src)},"$data")');
   }
 
+  ReadingTone _tone = ReadingTone.light;
+
+  void _applyTone() => _js("window.__blr&&window.__blr.setTone('${_tone.css}')");
+
+  void _cycleTone() {
+    setState(() => _tone = _tone.next);
+    _tone.save();
+    _applyTone();
+  }
+
   void _cycleDim() {
     setState(() => _dim = (_dim + 1) % 2);
     _saveIntPref(_dimKey, _dim);
@@ -1461,6 +1475,10 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
             ),
             onSelected: (action) => action(),
             itemBuilder: (_) => [
+              PopupMenuItem(
+                value: _cycleTone,
+                child: Text('Chế độ đọc: ${_tone.label}'),
+              ),
               PopupMenuItem(
                 value: _cycleDim,
                 child: Text('Nền trắng trong ảnh: ${_dimLabels[_dim]}'),

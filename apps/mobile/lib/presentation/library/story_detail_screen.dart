@@ -11,6 +11,7 @@ import '../../domain/models/enums.dart';
 import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
 import '../../domain/services/anilist_service.dart';
+import '../../domain/services/finish_predictor.dart';
 import '../../domain/services/sync_conflict_resolver.dart';
 import '../widgets/ai_assistant_panel.dart';
 import '../widgets/character_avatar.dart';
@@ -210,6 +211,23 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
             minHeight: 8,
             borderRadius: BorderRadius.circular(8),
           ),
+          Consumer(builder: (context, ref, _) {
+            final p = predictFinish(
+              ref.watch(_history(story.id)).valueOrNull ?? const [],
+              story.totalChapters,
+              story.lastReadChapter ?? story.currentChapter ?? 0,
+              DateTime.now(),
+            );
+            if (p == null) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Dự đoán đọc xong: ${p.date.day}/${p.date.month}/${p.date.year} '
+                '(còn ${p.daysLeft} ngày, ~${p.perDay.toStringAsFixed(1)} chap/ngày)',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            );
+          }),
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: () {
@@ -949,3 +967,8 @@ class _NotesFieldState extends ConsumerState<_NotesField> {
     );
   }
 }
+final _history = FutureProvider.autoDispose.family<List<ReadingHistoryEntry>, String>((ref, id) {
+  // Đọc lại lịch sử khi truyện thay đổi.
+  ref.watch(storiesProvider);
+  return ref.watch(historyRepositoryProvider).forStory(id);
+});

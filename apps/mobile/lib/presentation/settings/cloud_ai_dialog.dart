@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/di/providers.dart';
 import '../../domain/ai/ai_service.dart';
@@ -80,6 +81,8 @@ class _CloudAiKeyFieldsState extends ConsumerState<CloudAiKeyFields> {
     _endpointController.dispose();
     _keyController.dispose();
     _modelController.dispose();
+    _summaryModel.dispose();
+    _chatModel.dispose();
     super.dispose();
   }
 
@@ -102,7 +105,8 @@ class _CloudAiKeyFieldsState extends ConsumerState<CloudAiKeyFields> {
 
   /// Asks the provider which models this key can use right now, so you pick
   /// one instead of typing a name that may have been retired.
-  Future<void> _pickModel() async {
+  Future<void> _pickModel(
+      TextEditingController controller, void Function(String) save) async {
     final endpoint = _endpointController.text.trim();
     final key = _keyController.text.trim();
     final messenger = ScaffoldMessenger.of(context);
@@ -152,7 +156,7 @@ class _CloudAiKeyFieldsState extends ConsumerState<CloudAiKeyFields> {
                   for (final m in models)
                     ListTile(
                       title: Text(m),
-                      trailing: m == _modelController.text.trim() ? const Icon(Icons.check) : null,
+                      trailing: m == controller.text.trim() ? const Icon(Icons.check) : null,
                       onTap: () => Navigator.pop(sheetContext, m),
                     ),
                 ],
@@ -163,10 +167,47 @@ class _CloudAiKeyFieldsState extends ConsumerState<CloudAiKeyFields> {
       ),
     );
     if (picked != null) {
-      _modelController.text = picked;
-      _saveModel(picked);
+      controller.text = picked;
+      save(picked);
     }
   }
+
+  final _summaryModel = TextEditingController();
+  final _chatModel = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (!mounted) return;
+      _summaryModel.text = p.getString('ai_model_summary') ?? '';
+      _chatModel.text = p.getString('ai_model_chat') ?? '';
+    });
+  }
+
+  Future<void> _saveTaskModel(String task, String v) async =>
+      (await SharedPreferences.getInstance()).setString('ai_model_$task', v.trim());
+
+  Widget _taskField(String label, String task, TextEditingController controller) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: TextField(
+          controller: controller,
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: 'Để trống = dùng model chung',
+            border: const OutlineInputBorder(),
+            isDense: true,
+            suffixIcon: IconButton(
+              tooltip: 'Chọn model',
+              icon: const Icon(Icons.list_alt),
+              onPressed: _modelsBusy
+                  ? null
+                  : () => _pickModel(controller, (v) => _saveTaskModel(task, v)),
+            ),
+          ),
+          onChanged: (v) => _saveTaskModel(task, v),
+        ),
+      );
 
   void _saveKey(String v) =>
       ref.read(settingsRepositoryProvider).save(widget.settings.copyWith(cloudAiKey: v));
@@ -192,6 +233,11 @@ class _CloudAiKeyFieldsState extends ConsumerState<CloudAiKeyFields> {
                 onPressed: () {
                   _endpointController.text = preset.endpoint;
                   _modelController.text = preset.model;
+                  // Model theo tác vụ của nhà cung cấp cũ không còn dùng được.
+                  _summaryModel.clear();
+                  _chatModel.clear();
+                  _saveTaskModel('summary', '');
+                  _saveTaskModel('chat', '');
                   ref.read(settingsRepositoryProvider).save(
                         widget.settings.copyWith(
                           cloudAiEndpoint: preset.endpoint,
@@ -261,7 +307,7 @@ class _CloudAiKeyFieldsState extends ConsumerState<CloudAiKeyFields> {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              onPressed: _modelsBusy ? null : _pickModel,
+              onPressed: _modelsBusy ? null : () => _pickModel(_modelController, _saveModel),
               icon: _modelsBusy
                   ? const SizedBox(
                       width: 16,
@@ -272,6 +318,8 @@ class _CloudAiKeyFieldsState extends ConsumerState<CloudAiKeyFields> {
               label: const Text('Lấy danh sách model đang hoạt động'),
             ),
           ),
+          _taskField('Model cho tóm tắt / recap', 'summary', _summaryModel),
+          _taskField('Model cho chat / gợi ý', 'chat', _chatModel),
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(

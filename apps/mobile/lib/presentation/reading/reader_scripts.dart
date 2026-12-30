@@ -707,6 +707,19 @@ const readerPageScript = readerEarlyScript +
     };
     im.src = 'data:image/png;base64,' + data;
   };
+  B.setTone = function (color) {
+    var el = document.getElementById('blr-tone');
+    if (!color) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'blr-tone';
+      el.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;' +
+        'z-index:2147483647;mix-blend-mode:multiply';
+      document.documentElement.appendChild(el);
+    }
+    el.style.background = color;
+  };
+
   B.setDim = function (level) {
     dimOn = !!level;
     if (!dimOn) Array.prototype.forEach.call(document.querySelectorAll('img[data-blr-black]'), undim);
