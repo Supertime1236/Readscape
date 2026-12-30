@@ -594,6 +594,45 @@ const readerPageScript = readerEarlyScript +
     if (asSpeed <= 0 && asRaf) { cancelAnimationFrame(asRaf); asRaf = null; }
   };
 
+  // ---- chapter list for quick switching -----------------------------------
+  B.chapters = function () {
+    var seen = {}, out = [];
+    var els = document.querySelectorAll('select option[value], a[href]');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var raw = el.tagName === 'OPTION' ? el.value : el.getAttribute('href');
+      var m = (el.textContent || '').match(/(?:chapter|chap|chương|ch\.|tập|episode|ep\.)\s*(\d{1,5})/i);
+      if (!m || !raw || raw.indexOf('/') < 0) continue;
+      var u = null;
+      try { u = new URL(raw, location.href).href; } catch (e) { continue; }
+      if (!/^https?:/.test(u) || seen[m[1]]) continue;
+      seen[m[1]] = true;
+      out.push({ n: +m[1], url: u });
+    }
+    post({ t: 'chapters', url: location.href, list: out });
+  };
+
+  // ---- white areas in images -> dark gray (SVG filter, per pixel) ---------
+  // A filter (not canvas) so it also works on images from other hosts.
+  B.setDim = function (level) {
+    var old = document.getElementById('blr-dim');
+    if (old) old.remove();
+    if (!level) return;
+    var step = 'type="discrete" tableValues="0 0 0 0 0 0 0 0 1"';
+    var box = document.createElement('div');
+    box.id = 'blr-dim';
+    box.innerHTML = '<svg width="0" height="0" style="position:absolute">'
+      + '<filter id="blr-dimf" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">'
+      + '<feComponentTransfer in="SourceGraphic"><feFuncR ' + step + '/><feFuncG ' + step + '/><feFuncB ' + step + '/></feComponentTransfer>'
+      + '<feColorMatrix result="white" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 -2"/>'
+      + '<feFlood flood-color="' + (level === 2 ? '#484848' : '#747474') + '"/>'
+      + '<feComposite in2="white" operator="in" result="gray"/>'
+      + '<feComposite in="gray" in2="SourceGraphic" operator="atop"/>'
+      + '</filter></svg><style>img{filter:url(#blr-dimf)!important}</style>';
+    // Outside <body>: Clean Reader hides body children.
+    document.documentElement.appendChild(box);
+  };
+
   function sweepSoon() { if (!sweepT) sweepT = setTimeout(sweep, 350); }
   document.addEventListener('load', sweepSoon, true);
   try { new MutationObserver(sweepSoon).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}

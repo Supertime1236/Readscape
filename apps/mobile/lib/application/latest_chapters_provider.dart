@@ -35,8 +35,8 @@ Future<List<dynamic>> _get(String path, Map<String, dynamic> query) async {
 /// Truyện hợp sở thích vừa có chap mới (bản Anh/Việt trên MangaDex). Lỗi thì rỗng.
 final latestChaptersProvider = FutureProvider<List<LatestChapter>>((ref) async {
   final taste = await ref.watch(tasteProvider.future) ?? const ReadingTaste();
-  // Tự lấy lại sau 30 phút.
-  final timer = Timer(const Duration(minutes: 30), ref.invalidateSelf);
+  // Tự lấy lại sau 2 phút.
+  final timer = Timer(const Duration(minutes: 2), ref.invalidateSelf);
   ref.onDispose(timer.cancel);
   try {
     String name(dynamic tag) => '${tag['attributes']['name']['en']}';

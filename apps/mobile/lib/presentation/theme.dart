@@ -88,6 +88,9 @@ ThemeData buildAppTheme({
   final edge = BorderSide(color: Colors.white.withValues(alpha: dark ? 0.14 : 0.9));
   final round = BorderRadius.circular(bubble);
   final field = OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: edge);
+  // Vệt sáng kính phủ lên mọi nút đặc.
+  Widget sheen(BuildContext c, Set<WidgetState> _, Widget? child) =>
+      DecoratedBox(decoration: BoxDecoration(gradient: glassSheen(c)), child: child);
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
@@ -142,6 +145,8 @@ ThemeData buildAppTheme({
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
+        side: edge,
+        backgroundBuilder: sheen,
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
         shape: const StadiumBorder(),
         textStyle: const TextStyle(fontWeight: FontWeight.w700),
@@ -150,6 +155,16 @@ ThemeData buildAppTheme({
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
           backgroundColor: glass, side: edge, shape: const StadiumBorder()),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(backgroundColor: glass, side: edge),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+          backgroundColor: glass, elevation: 0, side: edge, backgroundBuilder: sheen),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(shape: const CircleBorder()),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(shape: const StadiumBorder()),

@@ -317,6 +317,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       _hideAds = prefs.getBool(_hideAdsKey) ?? true;
+      _dim = (prefs.getInt(_dimKey) ?? 0).clamp(0, 2);
       _tapScroll = prefs.getBool(_tapScrollKey) ?? true;
       _readStoryPrefs(prefs);
       if (mounted) setState(() {});
@@ -526,6 +527,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       'window.__blrAutoScroll=${_autoScrolling ? _autoScrollSpeed : 0};',
     );
     _js(readerPageScript);
+    _js('window.__blr&&window.__blr.setDim($_dim)');
     _js('window.__blrTap=$_tapScroll;$_tapScript');
   }
 
@@ -666,6 +668,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
         if (mounted && active != _autoScrolling) {
           setState(() => _autoScrolling = active);
         }
+      } else if (m['t'] == 'chapters') {
+        _showChapters(m['list'] as List? ?? const []);
       } else if (m['t'] == 'images' && _awaitingImages) {
         _awaitingImages = false;
         _finishDownload([
@@ -1217,6 +1221,66 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     if (mounted) Navigator.of(context).pop();
   }
 
+  int _dim = 0; // nền trắng trong ảnh: 0 giữ nguyên, 1 xám, 2 xám đen
+  static const _dimKey = 'bl_dim_white';
+  static const _dimLabels = ['Tắt', 'Xám', 'Xám đen'];
+
+  void _cycleDim() {
+    setState(() => _dim = (_dim + 1) % 3);
+    _saveIntPref(_dimKey, _dim);
+    _js('window.__blr&&window.__blr.setDim($_dim)');
+  }
+
+  /// Danh sách chap: lấy link thật trên trang; không có thì suy ra từ URL.
+  void _showChapters(List<dynamic> raw) {
+    final url = _currentUrl;
+    if (url == null) return;
+    String shape(String u) => (Uri.tryParse(u)?.path ?? u).replaceAll(RegExp(r'\d+'), '');
+    final here = _pageChapter;
+    final list = <int, String>{
+      for (final c in raw)
+        if (shape('${c['url']}') == shape(url) &&
+            Uri.tryParse('${c['url']}')?.host == Uri.tryParse(url)?.host)
+          (c['n'] as num).toInt(): '${c['url']}',
+    };
+    if (list.length < 3 && here != null) {
+      final total = _activeStory.totalChapters ?? 0;
+      final last = total > here ? total : here + 30;
+      for (var n = 1; n <= last; n++) {
+        final u = _urlForChapter(url, here, n);
+        if (u != null) list.putIfAbsent(n, () => u);
+      }
+    }
+    if (list.isEmpty) {
+      setState(() => _toast = 'Không lấy được danh sách chap của trang này.');
+      return;
+    }
+    final numbers = list.keys.toList()..sort((a, b) => b.compareTo(a));
+    final at = here == null ? 0 : numbers.indexOf(here);
+    final controller = ScrollController(initialScrollOffset: at > 2 ? (at - 2) * 48.0 : 0);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => ListView.builder(
+        controller: controller,
+        itemExtent: 48,
+        itemCount: numbers.length,
+        itemBuilder: (_, i) {
+          final n = numbers[i];
+          return ListTile(
+            dense: true,
+            selected: n == here,
+            title: Text('Chap $n'),
+            trailing: n == here ? const Icon(Icons.check) : null,
+            onTap: () {
+              Navigator.pop(ctx);
+              _go(list[n]!);
+            },
+          );
+        },
+      ),
+    );
+  }
+
   Widget _navBubbles() {
     final prev = _prevUrl;
     final next = _nextUrl;
@@ -1228,6 +1292,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
             label: _prevChap == null ? 'Chap trước' : 'Chap $_prevChap',
             onTap: () => _go(prev),
           ),
+        const Spacer(),
+        _NavBubble(
+          icon: Icons.format_list_numbered,
+          label: 'Danh sách',
+          onTap: () => _js('window.__blr&&window.__blr.chapters()'),
+        ),
         const Spacer(),
         if (next != null)
           _NavBubble(
@@ -1370,6 +1440,10 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
             ),
             onSelected: (action) => action(),
             itemBuilder: (_) => [
+              PopupMenuItem(
+                value: _cycleDim,
+                child: Text('Nền trắng trong ảnh: ${_dimLabels[_dim]}'),
+              ),
               CheckedPopupMenuItem(
                 checked: _tapScroll,
                 value: () {
@@ -1507,7 +1581,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
                     ),
                   ),
                 if (_autoScrolling)
-                  Positioned(left: 12, right: 12, bottom: 72, child: _autoScrollBar()),
+                  Positioned(left: 12, right: 12, bottom: 52, child: _autoScrollBar()),
                 Positioned(left: 12, right: 12, bottom: 12, child: _navBubbles()),
               ],
             ),
@@ -1541,18 +1615,19 @@ class _NavBubble extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final fg = highlighted ? scheme.onPrimary : scheme.onSurface;
     final parts = <Widget>[
-      Icon(icon, size: 22, color: fg),
-      Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: fg)),
+      Icon(icon, size: 16, color: fg),
+      Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
     ];
     return Material(
-      color: highlighted ? scheme.primary : scheme.surfaceContainerHighest.withValues(alpha: 0.85),
-      shape: const StadiumBorder(),
-      elevation: 2,
+      color: highlighted
+          ? scheme.primary.withValues(alpha: 0.85)
+          : scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+      shape: StadiumBorder(side: BorderSide(color: Colors.white.withValues(alpha: 0.25))),
       child: InkWell(
         customBorder: const StadiumBorder(),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: iconAfter ? parts.reversed.toList() : parts,

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../application/latest_chapters_provider.dart';
+import '../application/new_series_provider.dart';
 import '../application/notion_two_way_sync.dart';
 import '../application/reading_timer_controller.dart';
 import '../core/di/providers.dart';
@@ -89,6 +91,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     if (state == AppLifecycleState.resumed) {
       // Pull whatever changed in Notion while the app was in the background.
       _autoSync();
+      // Mở lại app là lấy truyện mới ngay.
+      ref.invalidate(newSeriesProvider);
+      ref.invalidate(latestChaptersProvider);
       if (Platform.isAndroid) _syncVisibilityFromNative();
     }
   }

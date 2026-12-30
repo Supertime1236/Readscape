@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +18,8 @@ class NewSeries {
 /// Truyện mới theo sở thích, lấy từ AniList. Lỗi mạng thì rỗng, Home ẩn mục này.
 final newSeriesProvider = FutureProvider<List<NewSeries>>((ref) async {
   final taste = await ref.watch(tasteProvider.future) ?? const ReadingTaste();
+  final timer = Timer(const Duration(minutes: 2), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
   final genres = [for (final e in taste.elements) tasteElements[e]!];
   // Một request, mỗi cặp dòng × nước là một truy vấn con.
   final queries = <(String, String)>[];
