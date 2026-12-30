@@ -5,6 +5,7 @@ import '../../application/notion_sync_controller.dart';
 import '../../domain/models/enums.dart';
 import '../theme.dart';
 import 'notion_database_picker_screen.dart';
+import '../widgets/soft_glass.dart';
 
 // Known values taken directly from the user's own Notion database, so the
 // mapping editor below doesn't need to "discover" them via an extra API call.
@@ -223,7 +224,7 @@ class _NotionSyncScreenState extends ConsumerState<NotionSyncScreen> {
           const SizedBox(height: 12),
 
           // --- Advanced mapping, tucked away ---
-          Card(
+          SoftCard(
             margin: EdgeInsets.zero,
             child: ExpansionTile(
               title: const Text('Tuỳ chỉnh trạng thái (không bắt buộc)'),
@@ -382,7 +383,7 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return SoftCard(
       margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),

@@ -208,9 +208,8 @@ class _AddStoryScreenState extends ConsumerState<AddStoryScreen> {
     if (leave == true && mounted) Navigator.of(context).pop();
   }
 
-  Widget _card(String title, List<Widget> children) => Card(
+  Widget _card(String title, List<Widget> children) => SoftCard(
         margin: const EdgeInsets.only(bottom: 16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(

@@ -9,6 +9,7 @@ import '../../domain/smart_offline/smart_offline_engine.dart';
 import '../theme.dart';
 import '../widgets/icon_chip.dart';
 import 'smart_offline_manage_screen.dart';
+import '../widgets/soft_glass.dart';
 
 String formatBytes(int b) {
   if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
@@ -177,7 +178,7 @@ class SmartOfflineSection extends ConsumerWidget {
           ],
         ),
     );
-    return embedded ? body : Card(child: body);
+    return embedded ? body : SoftCard(child: body);
   }
 
   static Future<int?> _askCustom(BuildContext context, int current) async {

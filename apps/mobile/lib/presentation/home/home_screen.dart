@@ -10,6 +10,7 @@ import '../../application/new_series_provider.dart';
 import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
+import '../widgets/soft_glass.dart';
 import '../../domain/services/daily_limit_service.dart';
 import '../../domain/services/google_backup.dart';
 import '../library/story_detail_screen.dart';
@@ -80,7 +81,7 @@ class HomeScreen extends ConsumerWidget {
                   ? Duration.zero
                   : const Duration(milliseconds: 700),
               curve: Curves.easeOutCubic,
-              child: const _Glow(),
+              child: const GlassGlow(),
               builder: (_, v, child) => Transform.scale(scale: v, child: child),
             ),
           ),
@@ -182,40 +183,6 @@ class HomeScreen extends ConsumerWidget {
         ),
         ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Vài đốm sáng mờ phía sau, để lớp kính có thứ mà làm nhoè.
-class _Glow extends StatelessWidget {
-  const _Glow();
-
-  @override
-  Widget build(BuildContext context) {
-    final strength = Theme.of(context).brightness == Brightness.dark ? 0.55 : 0.38;
-    Widget blob(Alignment at, Color color, double size) => Align(
-          alignment: at,
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [color.withValues(alpha: strength), color.withValues(alpha: 0)],
-              ),
-            ),
-          ),
-        );
-    return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          blob(const Alignment(1.6, -0.9), Brand.violet, 420),
-          blob(const Alignment(-1.8, -0.1), Brand.sky, 360),
-          blob(const Alignment(1.5, 0.6), Brand.magenta, 340),
-          blob(const Alignment(-1.4, 1.1), Brand.violet, 380),
         ],
       ),
     );
