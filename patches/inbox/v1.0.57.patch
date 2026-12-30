@@ -1,0 +1,46 @@
+diff --git a/apps/mobile/lib/presentation/reading/reader_scripts.dart b/apps/mobile/lib/presentation/reading/reader_scripts.dart
+index 82d6c22..945034f 100644
+--- a/apps/mobile/lib/presentation/reading/reader_scripts.dart
++++ b/apps/mobile/lib/presentation/reading/reader_scripts.dart
+@@ -657,7 +657,7 @@ const readerPageScript = readerEarlyScript +
+   var dimOn = false, dimImg = null, dimSrc = '', dimT = null;
+   function undim(img) {
+     img.style.removeProperty('content');
+-    img.removeAttribute('data-blr-dark');
++    img.removeAttribute('data-blr-black');
+   }
+   // One image at a time, closest to the screen first.
+   function nextDim() {
+@@ -666,12 +666,12 @@ const readerPageScript = readerEarlyScript +
+     Array.prototype.forEach.call(document.images, function (i) {
+       if (!i.complete || i.naturalWidth < 300 || i.naturalHeight < 200 || isGifImg(i)) return;
+       var u = realUrl(i);
+-      if (!u || i.getAttribute('data-blr-dark') === u) return;
++      if (!u || i.getAttribute('data-blr-black') === u) return;
+       var r = i.getBoundingClientRect(), far = Math.abs(r.top);
+       if (r.width && far < dist) { best = i; dist = far; src = u; }
+     });
+     if (!best) return;
+-    if (best.hasAttribute('data-blr-dark')) undim(best);
++    if (best.hasAttribute('data-blr-black')) undim(best);
+     dimImg = best;
+     dimSrc = src;
+     dimT = setTimeout(function () { B.gotImage(src, ''); }, 20000);
+@@ -681,7 +681,7 @@ const readerPageScript = readerEarlyScript +
+     var img = dimImg;
+     if (!img || src !== dimSrc) return;
+     clearTimeout(dimT);
+-    img.setAttribute('data-blr-dark', src);
++    img.setAttribute('data-blr-black', src);
+     function done() { dimImg = null; setTimeout(nextDim, 0); }
+     if (!data || !dimOn) return done();
+     var im = new Image();
+@@ -709,7 +709,7 @@ const readerPageScript = readerEarlyScript +
+   };
+   B.setDim = function (level) {
+     dimOn = !!level;
+-    if (!dimOn) Array.prototype.forEach.call(document.querySelectorAll('img[data-blr-dark]'), undim);
++    if (!dimOn) Array.prototype.forEach.call(document.querySelectorAll('img[data-blr-black]'), undim);
+     nextDim();
+   };
+ 
