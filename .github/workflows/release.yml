@@ -34,6 +34,7 @@ jobs:
       - name: Resolve release version
         id: meta
         shell: bash
+        working-directory: .
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_SHA: ${{ inputs.source_sha }}
