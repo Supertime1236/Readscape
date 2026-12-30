@@ -1,0 +1,261 @@
+diff --git a/apps/mobile/lib/presentation/home/home_screen.dart b/apps/mobile/lib/presentation/home/home_screen.dart
+index 039f1f7..bcfa668 100644
+--- a/apps/mobile/lib/presentation/home/home_screen.dart
++++ b/apps/mobile/lib/presentation/home/home_screen.dart
+@@ -111,9 +111,15 @@ class HomeScreen extends ConsumerWidget {
+                   ),
+                 ],
+               ),
+-              if (series.isNotEmpty) ...[
++              // AniList lỗi/rỗng thì lấy truyện vừa ra chap, để khung nổi bật không biến mất.
++              if (series.isNotEmpty || latest.isNotEmpty) ...[
+                 const _Title('Truyện mới cho bạn'),
+-                _Featured(series.first),
++                _Featured(series.isNotEmpty
++                    ? series.first
++                    : NewSeries(
++                        title: latest.first.title,
++                        imageUrl: latest.first.imageUrl,
++                        url: latest.first.url)),
+                 if (series.length > 1) ...[
+                   const SizedBox(height: 10),
+                   SizedBox(
+diff --git a/apps/mobile/lib/presentation/library/story_detail_screen.dart b/apps/mobile/lib/presentation/library/story_detail_screen.dart
+index 1e9a1f8..43fe299 100644
+--- a/apps/mobile/lib/presentation/library/story_detail_screen.dart
++++ b/apps/mobile/lib/presentation/library/story_detail_screen.dart
+@@ -120,10 +120,8 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
+     // Cả trang chi tiết đổi màu theo bìa đang xem.
+     return Theme(
+       data: Theme.of(context).copyWith(colorScheme: tint),
+-      child: Scaffold(
+-      backgroundColor: tint?.surface,
++      child: GlassBackground(child: Scaffold(
+       appBar: AppBar(
+-        backgroundColor: tint?.surface,
+         title: Text(story.title),
+         actions: [
+           StoryLinkMenu(story: story),
+@@ -361,7 +359,7 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
+           AiAssistantPanel(story: story),
+         ],
+       ),
+-    ),
++    )),
+     );
+   }
+ 
+diff --git a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+index fa31c84..41093a3 100644
+--- a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
++++ b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+@@ -5,6 +5,7 @@ import 'ad_hosts.dart';
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:http/http.dart' as http;
+ import 'package:shared_preferences/shared_preferences.dart';
+ import 'package:url_launcher/url_launcher.dart';
+ import 'package:uuid/uuid.dart';
+@@ -317,7 +318,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+     try {
+       final prefs = await SharedPreferences.getInstance();
+       _hideAds = prefs.getBool(_hideAdsKey) ?? true;
+-      _dim = (prefs.getInt(_dimKey) ?? 0).clamp(0, 2);
++      _dim = (prefs.getInt(_dimKey) ?? 0).clamp(0, 1);
+       _tapScroll = prefs.getBool(_tapScrollKey) ?? true;
+       _readStoryPrefs(prefs);
+       if (mounted) setState(() {});
+@@ -670,6 +671,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+         }
+       } else if (m['t'] == 'chapters') {
+         _showChapters(m['list'] as List? ?? const []);
++      } else if (m['t'] == 'img') {
++        _sendImage('${m['src']}', url);
+       } else if (m['t'] == 'images' && _awaitingImages) {
+         _awaitingImages = false;
+         _finishDownload([
+@@ -1221,12 +1224,30 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+     if (mounted) Navigator.of(context).pop();
+   }
+ 
+-  int _dim = 0; // nền trắng trong ảnh: 0 giữ nguyên, 1 xám, 2 xám đen
++  int _dim = 0; // nền trắng trong ảnh: 0 giữ nguyên, 1 đen
+   static const _dimKey = 'bl_dim_white';
+-  static const _dimLabels = ['Tắt', 'Xám', 'Xám đen'];
++  static const _dimLabels = ['Tắt', 'Đen'];
++
++  /// Tải ảnh hộ trang web: canvas của trang không đọc được ảnh từ máy chủ khác.
++  Future<void> _sendImage(String src, String referer) async {
++    var data = '';
++    try {
++      final uri = Uri.parse(src);
++      if (uri.scheme == 'http' || uri.scheme == 'https') {
++        final res = await http.get(uri, headers: {'Referer': referer}).timeout(
++            const Duration(seconds: 15));
++        if (res.statusCode == 200 && res.bodyBytes.length < 12 << 20) {
++          data = base64Encode(res.bodyBytes);
++        }
++      }
++    } catch (_) {
++      // Không tải được thì giữ ảnh gốc.
++    }
++    if (mounted) _js('window.__blr&&window.__blr.gotImage(${jsonEncode(src)},"$data")');
++  }
+ 
+   void _cycleDim() {
+-    setState(() => _dim = (_dim + 1) % 3);
++    setState(() => _dim = (_dim + 1) % 2);
+     _saveIntPref(_dimKey, _dim);
+     _js('window.__blr&&window.__blr.setDim($_dim)');
+   }
+diff --git a/apps/mobile/lib/presentation/reading/reader_scripts.dart b/apps/mobile/lib/presentation/reading/reader_scripts.dart
+index fed7986..82d6c22 100644
+--- a/apps/mobile/lib/presentation/reading/reader_scripts.dart
++++ b/apps/mobile/lib/presentation/reading/reader_scripts.dart
+@@ -281,6 +281,7 @@ const readerPageScript = readerEarlyScript +
+ 
+   function sweep() {
+     sweepT = null;
++    nextDim();
+     if (runs > 150) return;
+     var imgs = document.images;
+     if (!window.__blrNoAds) {
+@@ -612,25 +613,104 @@ const readerPageScript = readerEarlyScript +
+     post({ t: 'chapters', url: location.href, list: out });
+   };
+ 
+-  // ---- white areas in images -> dark gray (SVG filter, per pixel) ---------
+-  // A filter (not canvas) so it also works on images from other hosts.
++  // ---- white page background in images -> black ----------------------------
++  // Only white connected to the left/right edges is background, so speech
++  // bubbles, eyes and clothes stay white.
++  function blacken(d, w, h) {
++    var n = w * h, mark = new Uint8Array(n), st = new Int32Array(n), top = 0, count = 0;
++    function white(p) { var k = p * 4; return d[k] >= 238 && d[k + 1] >= 238 && d[k + 2] >= 238; }
++    function push(p, v) { if (!mark[p] && (v === 2 || white(p))) { mark[p] = v; st[top++] = p; } }
++    function around(p, v) {
++      var x = p % w;
++      if (x > 0) push(p - 1, v);
++      if (x < w - 1) push(p + 1, v);
++      if (p >= w) push(p - w, v);
++      if (p < n - w) push(p + w, v);
++    }
++    for (var y = 0; y < h; y++) { push(y * w, 1); push(y * w + w - 1, 1); }
++    while (top) { count++; around(st[--top], 1); }
++    if (count < n * 0.05) return false;
++    // Small blobs floating on the background are loose text: lighten so it stays readable.
++    var lim = Math.round(w * 0.08);
++    for (var s0 = 0; s0 < n; s0++) {
++      if (mark[s0]) continue;
++      var list = [], x0 = w, x1 = 0, y0 = h, y1 = 0;
++      push(s0, 2);
++      while (top) {
++        var p = st[--top], px = p % w, py = (p / w) | 0;
++        if (px < x0) x0 = px;
++        if (px > x1) x1 = px;
++        if (py < y0) y0 = py;
++        if (py > y1) y1 = py;
++        if (list.length <= lim * lim) list.push(p);
++        around(p, 2);
++      }
++      if (x1 - x0 > lim || y1 - y0 > lim) continue;
++      for (var i = 0; i < list.length; i++) {
++        var k = list[i] * 4, r = d[k], g = d[k + 1], b = d[k + 2];
++        if (Math.max(r, g, b) - Math.min(r, g, b) < 40) { d[k] = 255 - r; d[k + 1] = 255 - g; d[k + 2] = 255 - b; }
++      }
++    }
++    for (var q = 0; q < n; q++) if (mark[q] === 1) d[q * 4] = d[q * 4 + 1] = d[q * 4 + 2] = 0;
++    return true;
++  }
++  var dimOn = false, dimImg = null, dimSrc = '', dimT = null;
++  function undim(img) {
++    img.style.removeProperty('content');
++    img.removeAttribute('data-blr-dark');
++  }
++  // One image at a time, closest to the screen first.
++  function nextDim() {
++    if (!dimOn || dimImg) return;
++    var best = null, dist = Infinity, src = '';
++    Array.prototype.forEach.call(document.images, function (i) {
++      if (!i.complete || i.naturalWidth < 300 || i.naturalHeight < 200 || isGifImg(i)) return;
++      var u = realUrl(i);
++      if (!u || i.getAttribute('data-blr-dark') === u) return;
++      var r = i.getBoundingClientRect(), far = Math.abs(r.top);
++      if (r.width && far < dist) { best = i; dist = far; src = u; }
++    });
++    if (!best) return;
++    if (best.hasAttribute('data-blr-dark')) undim(best);
++    dimImg = best;
++    dimSrc = src;
++    dimT = setTimeout(function () { B.gotImage(src, ''); }, 20000);
++    post({ t: 'img', url: location.href, src: src });
++  }
++  B.gotImage = function (src, data) {
++    var img = dimImg;
++    if (!img || src !== dimSrc) return;
++    clearTimeout(dimT);
++    img.setAttribute('data-blr-dark', src);
++    function done() { dimImg = null; setTimeout(nextDim, 0); }
++    if (!data || !dimOn) return done();
++    var im = new Image();
++    im.onerror = done;
++    im.onload = function () {
++      try {
++        var w = im.naturalWidth, h = im.naturalHeight;
++        if (w * h > 24e6) return done();
++        var c = document.createElement('canvas');
++        c.width = w;
++        c.height = h;
++        var g = c.getContext('2d');
++        g.drawImage(im, 0, 0);
++        var pix = g.getImageData(0, 0, w, h);
++        if (!blacken(pix.data, w, h)) return done();
++        g.putImageData(pix, 0, 0);
++        c.toBlob(function (blob) {
++          // CSS content keeps src untouched, so downloads still see the real link.
++          if (blob && dimOn) img.style.setProperty('content', 'url("' + URL.createObjectURL(blob) + '")', 'important');
++          done();
++        }, 'image/jpeg', 0.92);
++      } catch (e) { done(); }
++    };
++    im.src = 'data:image/png;base64,' + data;
++  };
+   B.setDim = function (level) {
+-    var old = document.getElementById('blr-dim');
+-    if (old) old.remove();
+-    if (!level) return;
+-    var step = 'type="discrete" tableValues="0 0 0 0 0 0 0 0 1"';
+-    var box = document.createElement('div');
+-    box.id = 'blr-dim';
+-    box.innerHTML = '<svg width="0" height="0" style="position:absolute">'
+-      + '<filter id="blr-dimf" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">'
+-      + '<feComponentTransfer in="SourceGraphic"><feFuncR ' + step + '/><feFuncG ' + step + '/><feFuncB ' + step + '/></feComponentTransfer>'
+-      + '<feColorMatrix result="white" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 -2"/>'
+-      + '<feFlood flood-color="' + (level === 2 ? '#484848' : '#747474') + '"/>'
+-      + '<feComposite in2="white" operator="in" result="gray"/>'
+-      + '<feComposite in="gray" in2="SourceGraphic" operator="atop"/>'
+-      + '</filter></svg><style>img{filter:url(#blr-dimf)!important}</style>';
+-    // Outside <body>: Clean Reader hides body children.
+-    document.documentElement.appendChild(box);
++    dimOn = !!level;
++    if (!dimOn) Array.prototype.forEach.call(document.querySelectorAll('img[data-blr-dark]'), undim);
++    nextDim();
+   };
+ 
+   function sweepSoon() { if (!sweepT) sweepT = setTimeout(sweep, 350); }
+diff --git a/apps/mobile/lib/presentation/theme.dart b/apps/mobile/lib/presentation/theme.dart
+index 8f95b59..a241cbf 100644
+--- a/apps/mobile/lib/presentation/theme.dart
++++ b/apps/mobile/lib/presentation/theme.dart
+@@ -90,7 +90,9 @@ ThemeData buildAppTheme({
+   final field = OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: edge);
+   // Vệt sáng kính phủ lên mọi nút đặc.
+   Widget sheen(BuildContext c, Set<WidgetState> _, Widget? child) =>
+-      DecoratedBox(decoration: BoxDecoration(gradient: glassSheen(c)), child: child);
++      DecoratedBox(
++          decoration: ShapeDecoration(shape: const StadiumBorder(), gradient: glassSheen(c)),
++          child: child);
+   return ThemeData(
+     useMaterial3: true,
+     colorScheme: scheme,
