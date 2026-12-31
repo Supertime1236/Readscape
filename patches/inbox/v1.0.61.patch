@@ -1,0 +1,177 @@
+diff --git a/apps/mobile/lib/application/smart_offline/smart_offline_providers.dart b/apps/mobile/lib/application/smart_offline/smart_offline_providers.dart
+index 46018b1..74bcc00 100644
+--- a/apps/mobile/lib/application/smart_offline/smart_offline_providers.dart
++++ b/apps/mobile/lib/application/smart_offline/smart_offline_providers.dart
+@@ -225,6 +225,21 @@ class SmartOfflineScheduler with WidgetsBindingObserver {
+     }
+   }
+ 
++  /// Xoá chap tự tải đã đọc qua (nhỏ hơn chap hiện tại). Không đụng chap tải tay.
++  Future<void> pruneRead(List<Story> stories) async {
++    try {
++      final manager = await ref.read(smartManagerProvider.future);
++      final current = {
++        for (final s in stories) s.id: s.currentChapter ?? s.lastReadChapter ?? 0,
++      };
++      final old = [
++        for (final e in manager.entries)
++          if (e.chapter < (current[e.storyId] ?? 0)) '${e.storyId}/${e.chapter}',
++      ];
++      if (old.isNotEmpty) await manager.deleteEntries(old);
++    } catch (_) {}
++  }
++
+   void dispose() {
+     WidgetsBinding.instance.removeObserver(this);
+     _net?.cancel();
+@@ -236,6 +251,10 @@ class SmartOfflineScheduler with WidgetsBindingObserver {
+ final smartSchedulerProvider = Provider<SmartOfflineScheduler>((ref) {
+   final s = SmartOfflineScheduler(ref);
+   ref.listen<SmartSettings>(smartOfflineSettingsProvider, s.onSettingsChanged);
++  ref.listen(storiesProvider, (_, next) {
++    final stories = next.valueOrNull;
++    if (stories != null) unawaited(s.pruneRead(stories));
++  });
+   ref.onDispose(s.dispose);
+   return s;
+ });
+diff --git a/apps/mobile/lib/domain/services/offline_service.dart b/apps/mobile/lib/domain/services/offline_service.dart
+index 0a3ae53..1a56d0b 100644
+--- a/apps/mobile/lib/domain/services/offline_service.dart
++++ b/apps/mobile/lib/domain/services/offline_service.dart
+@@ -1,6 +1,7 @@
+ import 'dart:convert';
+ import 'dart:io';
+ import 'dart:typed_data';
++import 'dart:ui' as ui;
+ 
+ import 'package:flutter_image_compress/flutter_image_compress.dart';
+ import 'package:http/http.dart' as http;
+@@ -9,7 +10,8 @@ import 'package:path_provider/path_provider.dart';
+ 
+ enum OfflineQuality {
+   sharp('Nét', 'Ảnh gốc, nặng nhất'),
+-  light('Nhẹ', 'WebP 800px, nhẹ hơn khoảng 60-80%');
++  light('Nhẹ', 'WebP 800px, nhẹ hơn khoảng 60-80%'),
++  ultra('Siêu nhẹ', 'WebP 600px, chữ nhỏ hơi mờ');
+ 
+   const OfflineQuality(this.label, this.hint);
+   final String label;
+@@ -45,6 +47,12 @@ class OfflineService {
+   static const _meta = 'meta.json';
+   static const _lightWidth = 800;
+   static const _lightQuality = 50;
++  static const _ultraWidth = 600;
++  static const _ultraQuality = 30;
++
++  // WebP không nén được ảnh cao quá 16383px nên ảnh dài phải cắt khúc.
++  static const _maxHeight = 16000;
++  static const _sliceHeight = 4000;
+ 
+   Future<Directory> _root() async {
+     final r = await getApplicationDocumentsDirectory();
+@@ -57,14 +65,42 @@ class OfflineService {
+     return d;
+   }
+ 
+-  Future<(Uint8List, String)> _shrink(Uint8List src, String origExt) async {
++  /// Cắt ảnh quá dài (sau khi thu về [width]) thành nhiều khúc PNG; ảnh thường giữ nguyên.
++  Future<List<Uint8List>> _split(Uint8List src, int width) async {
++    try {
++      final buffer = await ui.ImmutableBuffer.fromUint8List(src);
++      final info = await ui.ImageDescriptor.encoded(buffer);
++      final w = info.width < width ? info.width : width;
++      final h = (info.height * w / info.width).round();
++      if (h <= _maxHeight) return [src];
++      final codec = await info.instantiateCodec(targetWidth: w, targetHeight: h);
++      final image = (await codec.getNextFrame()).image;
++      final parts = <Uint8List>[];
++      for (var y = 0; y < image.height; y += _sliceHeight) {
++        final part = image.height - y < _sliceHeight ? image.height - y : _sliceHeight;
++        final recorder = ui.PictureRecorder();
++        ui.Canvas(recorder).drawImage(image, ui.Offset(0, -y.toDouble()), ui.Paint());
++        final slice = await recorder.endRecording().toImage(image.width, part);
++        final png = await slice.toByteData(format: ui.ImageByteFormat.png);
++        slice.dispose();
++        parts.add(png!.buffer.asUint8List());
++      }
++      image.dispose();
++      return parts;
++    } catch (_) {
++      return [src];
++    }
++  }
++
++  Future<(Uint8List, String)> _shrink(
++      Uint8List src, String origExt, OfflineQuality level) async {
+     for (final fmt in [CompressFormat.webp, CompressFormat.jpeg]) {
+       try {
+         final out = await FlutterImageCompress.compressWithList(
+           src,
+-          minWidth: _lightWidth,
++          minWidth: level == OfflineQuality.ultra ? _ultraWidth : _lightWidth,
+           minHeight: 1, // chỉ giới hạn theo chiều rộng
+-          quality: _lightQuality,
++          quality: level == OfflineQuality.ultra ? _ultraQuality : _lightQuality,
+           format: fmt,
+         );
+         if (out.isNotEmpty && out.length < src.length) {
+@@ -113,13 +149,18 @@ class OfflineService {
+         if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
+           var ext = p.extension(Uri.parse(urls[i]).path);
+           if (ext.isEmpty) ext = '.jpg';
+-          var bytes = r.bodyBytes;
+-          if (quality == OfflineQuality.light) {
+-            final shrunk = await _shrink(bytes, ext);
+-            bytes = shrunk.$1;
+-            ext = shrunk.$2;
++          if (quality == OfflineQuality.sharp) {
++            await File(p.join(dir.path, '$name$ext')).writeAsBytes(r.bodyBytes);
++          } else {
++            final width = quality == OfflineQuality.ultra ? _ultraWidth : _lightWidth;
++            final parts = await _split(r.bodyBytes, width);
++            for (var k = 0; k < parts.length; k++) {
++              final shrunk =
++                  await _shrink(parts[k], parts.length == 1 ? ext : '.png', quality);
++              final suffix = parts.length == 1 ? '' : '_${k.toString().padLeft(2, '0')}';
++              await File(p.join(dir.path, '$name$suffix${shrunk.$2}')).writeAsBytes(shrunk.$1);
++            }
+           }
+-          await File(p.join(dir.path, '$name$ext')).writeAsBytes(bytes);
+           ok++;
+         }
+       } catch (_) {}
+@@ -158,6 +199,15 @@ class OfflineService {
+     return File(p.join(d.path, _meta)).existsSync() ? _images(d) : [];
+   }
+ 
++  /// Dung lượng một chap tải tay.
++  Future<int> chapterBytes(String storyId, int chapter) async {
++    var total = 0;
++    for (final f in _images(Directory(p.join((await _root()).path, storyId, '$chapter')))) {
++      total += await f.length();
++    }
++    return total;
++  }
++
+   Future<List<int>> downloadedChapters(String storyId) async =>
+       [for (final c in await listAll(storyId: storyId)) c.chapter];
+ 
+diff --git a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+index 86dd506..834018f 100644
+--- a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
++++ b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+@@ -504,9 +504,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+               if (mounted) setState(() => _toast = 'Đang tải chap $chapter: $d/$t');
+             },
+           );
++      if (!mounted) return;
++      final size = OfflineService.fmt(
++          await ref.read(offlineServiceProvider).chapterBytes(_activeStory.id, chapter));
+       if (mounted) {
+         setState(() => _toast =
+-            'Đã tải chap $chapter (${_dlQuality.label}, $ok/${urls.length} ảnh).');
++            'Đã tải chap $chapter (${_dlQuality.label}, $ok/${urls.length} ảnh, $size).');
+       }
+     } finally {
+       _downloading = false;
