@@ -504,9 +504,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
               if (mounted) setState(() => _toast = 'Đang tải chap $chapter: $d/$t');
             },
           );
+      if (!mounted) return;
+      final size = OfflineService.fmt(
+          await ref.read(offlineServiceProvider).chapterBytes(_activeStory.id, chapter));
       if (mounted) {
         setState(() => _toast =
-            'Đã tải chap $chapter (${_dlQuality.label}, $ok/${urls.length} ảnh).');
+            'Đã tải chap $chapter (${_dlQuality.label}, $ok/${urls.length} ảnh, $size).');
       }
     } finally {
       _downloading = false;

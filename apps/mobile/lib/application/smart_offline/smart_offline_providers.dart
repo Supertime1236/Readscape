@@ -225,6 +225,21 @@ class SmartOfflineScheduler with WidgetsBindingObserver {
     }
   }
 
+  /// Xoá chap tự tải đã đọc qua (nhỏ hơn chap hiện tại). Không đụng chap tải tay.
+  Future<void> pruneRead(List<Story> stories) async {
+    try {
+      final manager = await ref.read(smartManagerProvider.future);
+      final current = {
+        for (final s in stories) s.id: s.currentChapter ?? s.lastReadChapter ?? 0,
+      };
+      final old = [
+        for (final e in manager.entries)
+          if (e.chapter < (current[e.storyId] ?? 0)) '${e.storyId}/${e.chapter}',
+      ];
+      if (old.isNotEmpty) await manager.deleteEntries(old);
+    } catch (_) {}
+  }
+
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _net?.cancel();
@@ -236,6 +251,10 @@ class SmartOfflineScheduler with WidgetsBindingObserver {
 final smartSchedulerProvider = Provider<SmartOfflineScheduler>((ref) {
   final s = SmartOfflineScheduler(ref);
   ref.listen<SmartSettings>(smartOfflineSettingsProvider, s.onSettingsChanged);
+  ref.listen(storiesProvider, (_, next) {
+    final stories = next.valueOrNull;
+    if (stories != null) unawaited(s.pruneRead(stories));
+  });
   ref.onDispose(s.dispose);
   return s;
 });
