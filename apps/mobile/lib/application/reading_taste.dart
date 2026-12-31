@@ -24,10 +24,11 @@ class ReadingTaste {
     this.kinds = const {'BL'},
     this.origins = const {'Manhwa'},
     this.elements = const {},
+    this.tags = const {},
   });
 
   /// [elements] rỗng nghĩa là yếu tố nào cũng được.
-  final Set<String> kinds, origins, elements;
+  final Set<String> kinds, origins, elements, tags;
 }
 
 const _key = 'bl_reading_taste';
@@ -38,12 +39,13 @@ final tasteProvider = FutureProvider<ReadingTaste?>((ref) async {
   if (raw == null) return null;
   final m = jsonDecode(raw) as Map<String, dynamic>;
   Set<String> read(String k) => {...(m[k] as List).cast<String>()};
-  return ReadingTaste(kinds: read('k'), origins: read('o'), elements: read('e'));
+  return ReadingTaste(kinds: read('k'), origins: read('o'), elements: read('e'),
+      tags: m['t'] == null ? const {} : read('t'));
 });
 
 Future<void> saveTaste(ReadingTaste t) async {
   await (await SharedPreferences.getInstance()).setString(
     _key,
-    jsonEncode({'k': [...t.kinds], 'o': [...t.origins], 'e': [...t.elements]}),
+    jsonEncode({'k': [...t.kinds], 'o': [...t.origins], 'e': [...t.elements], 't': [...t.tags]}),
   );
 }

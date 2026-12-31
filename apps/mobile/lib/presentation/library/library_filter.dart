@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
+import '../../domain/models/tag_catalog.dart';
 
 enum LibrarySort {
   defaultOrder('Mặc định'),
@@ -76,6 +77,7 @@ Future<void> showLibraryFilterSheet(
   required LibraryFilter filter,
   required List<Story> stories,
   required VoidCallback onChanged,
+  List<String> liked = const [],
 }) {
   final labels = {
     for (final s in stories)
@@ -86,7 +88,8 @@ Future<void> showLibraryFilterSheet(
   for (final t in stories.expand((s) => s.tags)) {
     if (t.trim().isNotEmpty) counts[t] = (counts[t] ?? 0) + 1;
   }
-  final tags = counts.keys.toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+  final known = tagCatalog.values.expand((e) => e).toSet();
+  final custom = counts.keys.where((t) => !known.contains(t)).toList()..sort();
 
   return showModalBottomSheet<void>(
     context: context,
@@ -131,12 +134,28 @@ Future<void> showLibraryFilterSheet(
                     for (final l in labels)
                       chip(l, filter.notion == l, () => filter.notion = l),
                   ]),
-                if (tags.isNotEmpty)
-                  group('Tags', [
-                    for (final t in tags)
-                      chip('#$t', filter.tags.contains(t),
-                          () => filter.tags.remove(t) ? null : filter.tags.add(t)),
-                  ]),
+                for (final g in {
+                  if (liked.isNotEmpty) 'Tag bạn thích': liked,
+                  ...tagCatalog,
+                  if (custom.isNotEmpty) 'Tag riêng': custom,
+                }.entries)
+                  ExpansionTile(
+                    title: Text(g.key),
+                    subtitle: g.value.any(filter.tags.contains)
+                        ? Text(g.value.where(filter.tags.contains).join(', '))
+                        : null,
+                    tilePadding: EdgeInsets.zero,
+                    shape: const Border(),
+                    childrenPadding: const EdgeInsets.only(bottom: 8),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(spacing: 8, runSpacing: 4, children: [
+                        for (final t in g.value)
+                          chip(counts[t] == null ? t : '$t (${counts[t]})', filter.tags.contains(t),
+                              () => filter.tags.remove(t) ? null : filter.tags.add(t)),
+                      ]),
+                    ],
+                  ),
                 group('Yêu thích', [
                   chip('Chỉ truyện yêu thích', filter.favorite,
                       () => filter.favorite = !filter.favorite),

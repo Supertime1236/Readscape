@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/reading_taste.dart';
+import '../../domain/models/tag_catalog.dart';
 
 /// Chọn sở thích trên một màn hình. Dùng khi mở app lần đầu và từ Cài đặt.
 class TasteWizardScreen extends ConsumerStatefulWidget {
@@ -17,6 +18,7 @@ class TasteWizardScreen extends ConsumerStatefulWidget {
 class _TasteWizardScreenState extends ConsumerState<TasteWizardScreen> {
   late final ReadingTaste _old = ref.read(tasteProvider).valueOrNull ?? const ReadingTaste();
   late final _picked = [{..._old.kinds}, {..._old.origins}, {..._old.elements}];
+  late final _tags = {..._old.tags};
 
   static final _steps = [
     ('Bạn thích đọc dòng nào?', [...tasteKinds.keys]),
@@ -64,13 +66,27 @@ class _TasteWizardScreenState extends ConsumerState<TasteWizardScreen> {
                     ]),
                     const SizedBox(height: 20),
                   ],
+                  // Thể loại đã có ở câu "Yếu tố" nên không hỏi lại.
+                  for (final g in tagCatalog.entries.where((e) => e.key != 'Thể loại')) ...[
+                    Text(g.key, style: Theme.of(context).textTheme.titleSmall),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 8, runSpacing: 4, children: [
+                      for (final t in g.value)
+                        FilterChip(
+                          label: Text(t),
+                          selected: _tags.contains(t),
+                          onSelected: (on) => setState(() => on ? _tags.add(t) : _tags.remove(t)),
+                        ),
+                    ]),
+                    const SizedBox(height: 16),
+                  ],
                 ]),
               ),
               FilledButton(
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
                 onPressed: ready
                     ? () => _finish(ReadingTaste(
-                        kinds: _picked[0], origins: _picked[1], elements: _picked[2]))
+                        kinds: _picked[0], origins: _picked[1], elements: _picked[2], tags: _tags))
                     : null,
                 child: const Text('Xong'),
               ),

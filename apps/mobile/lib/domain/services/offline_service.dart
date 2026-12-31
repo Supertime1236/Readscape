@@ -77,6 +77,22 @@ class OfflineService {
     return (src, origExt);
   }
 
+  /// Thử 3 lần; lần cuối chỉ gửi tên miền làm Referer (một số máy chủ ảnh đòi vậy).
+  Future<http.Response> _fetch(Uri uri, String referer) async {
+    for (var attempt = 1;; attempt++) {
+      try {
+        final r = await _client.get(uri, headers: {
+          'Referer': attempt < 3 ? referer : '${Uri.parse(referer).origin}/',
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36',
+        }).timeout(const Duration(seconds: 30));
+        if ((r.statusCode == 200 && r.bodyBytes.isNotEmpty) || attempt == 3) return r;
+      } catch (_) {
+        if (attempt == 3) rethrow;
+      }
+      await Future<void>.delayed(Duration(seconds: attempt));
+    }
+  }
+
   /// Tải một chap. Trả về số ảnh thành công.
   Future<int> download({
     required String storyId,
@@ -93,10 +109,7 @@ class OfflineService {
     for (var i = 0; i < urls.length; i++) {
       final name = (i + 1).toString().padLeft(3, '0');
       try {
-        final r = await _client.get(Uri.parse(urls[i]), headers: {
-          'Referer': referer,
-          'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36',
-        }).timeout(const Duration(seconds: 30));
+        final r = await _fetch(Uri.parse(urls[i]), referer);
         if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
           var ext = p.extension(Uri.parse(urls[i]).path);
           if (ext.isEmpty) ext = '.jpg';

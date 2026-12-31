@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../application/reading_taste.dart';
 import '../../application/notion_two_way_sync.dart';
 import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
@@ -179,7 +180,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               IconButton(
                 tooltip: 'Bộ lọc',
                 onPressed: () => showLibraryFilterSheet(context,
-                    filter: _filter, stories: stories, onChanged: _changed),
+                    filter: _filter,
+                    stories: stories,
+                    liked: [...?ref.read(tasteProvider).valueOrNull?.tags],
+                        onChanged: _changed),
                 icon: Badge(
                   isLabelVisible: _filter.count > 0,
                   label: Text('${_filter.count}'),

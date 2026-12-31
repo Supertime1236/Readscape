@@ -190,75 +190,95 @@ class _ReadingScreenState extends ConsumerState<ReadingScreen> {
           if (story == null)
             const Text('Chưa chọn truyện. Mở Thư viện để bắt đầu.')
           else ...[
-            _StoryHero(
-              story: story,
-              chapter: chapter,
-              clock: '$mm:$ss',
-              decision: decision,
+            GestureDetector(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => StoryDetailScreen(storyId: story.id)),
+              ),
+              child: _StoryHero(
+                story: story,
+                chapter: chapter,
+                clock: '$mm:$ss',
+                decision: decision,
+              ),
             ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: decision.atTimeLimit
-                  ? null
-                  : () async {
-                      if (timer.running) {
-                        ref.read(readingTimerProvider.notifier).pause();
-                        return;
-                      }
-                      final started = await ref.read(readingTimerProvider.notifier).start();
-                      if (!started && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(decision.stopReason)),
-                        );
-                      }
-                    },
-              icon: Icon(timer.running ? Icons.pause_circle : Icons.play_circle_fill),
-              label: Text(
-                decision.atTimeLimit
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => openReadingTab(context, story),
+                  icon: const Icon(Icons.menu_book),
+                  label: const Text('Đọc ngay'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: decision.atTimeLimit
                     ? 'Hết thời gian hôm nay'
                     : timer.running
                         ? 'Dừng đồng hồ'
-                        : (timer.seconds == 0 ? 'Bắt đầu đồng hồ' : 'Tiếp tục đồng hồ'),
+                        : 'Chạy đồng hồ',
+                onPressed: decision.atTimeLimit
+                    ? null
+                    : () async {
+                        if (timer.running) {
+                          ref.read(readingTimerProvider.notifier).pause();
+                          return;
+                        }
+                        final started = await ref.read(readingTimerProvider.notifier).start();
+                        if (!started && context.mounted) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text(decision.stopReason)));
+                        }
+                      },
+                icon: Icon(timer.running ? Icons.pause : Icons.timer),
               ),
-            ),
+            ]),
             const SizedBox(height: 8),
-            FilledButton.tonalIcon(
-              onPressed: () => openReadingTab(context, story),
-              icon: const Icon(Icons.tab),
-              label: const Text('Mở tab đọc trong app'),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: chapter == null || chapter <= 0 ? null : () => _adjustChapter(story, -1),
-                    icon: const Icon(Icons.remove),
-                    label: const Text('-1'),
-                  ),
+            Row(children: [
+              IconButton.outlined(
+                tooltip: 'Lùi 1 chapter',
+                onPressed: chapter == null || chapter <= 0 ? null : () => _adjustChapter(story, -1),
+                icon: const Icon(Icons.remove),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.tonal(
+                  onPressed: chapter == null ? null : () => _markRead(story, chapter),
+                  child: Text(chapter == null ? 'Chưa có chapter' : 'Đã đọc chap $chapter'),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _adjustChapter(story, 1),
-                    icon: const Icon(Icons.add),
-                    label: const Text('+1'),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.outlined(
+                tooltip: 'Tăng 1 chapter',
+                onPressed: () => _adjustChapter(story, 1),
+                icon: const Icon(Icons.add),
+              ),
+            ]),
+            const SizedBox(height: 4),
+            Row(children: [
+              TextButton(
+                onPressed: decision.atLimit || chapter == null
+                    ? null
+                    : () => _goNext(story, chapter, next, decision),
+                child: Text(decision.atLimit ? 'Chap tiếp (đã khóa)' : 'Sang chap $next'),
+              ),
+              const Spacer(),
+              if ((story.customStatusLabel ?? '').trim().isNotEmpty)
+                Flexible(child: Chip(label: Text(story.customStatusLabel!.trim())))
+              else
+                PopupMenuButton<StoryStatus>(
+                  tooltip: 'Trạng thái bộ truyện',
+                  onSelected: (status) {
+                    ref.read(activeStoryIdProvider.notifier).state = story.id;
+                    ref.read(libraryControllerProvider.notifier).save(story.copyWith(status: status));
+                  },
+                  itemBuilder: (_) => [
+                    for (final status in StoryStatus.values)
+                      PopupMenuItem(value: status, child: Text(status.label)),
+                  ],
+                  child: Chip(label: Text('${story.status.label} ▾')),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            FilledButton.tonal(
-              onPressed: chapter == null ? null : () => _markRead(story, chapter),
-              child: Text(chapter == null ? 'Chưa có chapter' : 'Đã đọc chap $chapter'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: decision.atLimit || chapter == null
-                  ? null
-                  : () => _goNext(story, chapter, next, decision),
-              child: Text(decision.atLimit ? 'Chap tiếp theo (đã khóa)' : 'Chap tiếp theo: $next'),
-            ),
+            ]),
             const SizedBox(height: 12),
             if (decision.remaining == 1 && !decision.atLimit)
               Text('Bạn còn 1 chapter nữa hôm nay.', style: Theme.of(context).textTheme.bodyMedium),
@@ -269,50 +289,9 @@ class _ReadingScreenState extends ConsumerState<ReadingScreen> {
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             const SizedBox(height: 16),
-            Text('Trạng thái bộ truyện', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            if ((story.customStatusLabel ?? '').trim().isNotEmpty) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  'Notion: ${story.customStatusLabel!.trim()}',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-            ] else ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: StoryStatus.values.map((status) {
-                  final selected = story.status == status;
-                  return ChoiceChip(
-                    label: Text(status.label),
-                    selected: selected,
-                    onSelected: (_) {
-                      ref.read(activeStoryIdProvider.notifier).state = story.id;
-                      ref.read(libraryControllerProvider.notifier).save(
-                        story.copyWith(status: status),
-                      );
-                    },
-                  );
-                }).toList(),
-              ),
-            ],
-            const SizedBox(height: 16),
             AiAssistantPanel(story: story),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => StoryDetailScreen(storyId: story.id)),
-              ),
-              child: const Text('Chi tiết truyện'),
-            ),
           ],
+          if (queue.isNotEmpty) ...[
           const SizedBox(height: 24),
           Text('Hàng đợi hôm nay', style: Theme.of(context).textTheme.titleLarge),
           Text(
@@ -334,6 +313,7 @@ class _ReadingScreenState extends ConsumerState<ReadingScreen> {
           }),
           if (decision.atLimit)
             const Text('Hàng đợi vẫn giữ. Không tự chuyển chapter mới cho đến ngày mai hoặc khi bạn nới hạn mức.'),
+          ],
         ],
       ),
     );
@@ -360,7 +340,7 @@ class _StoryHero extends ConsumerWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: SizedBox(
-        height: 230,
+        height: 180,
         child: Stack(
           fit: StackFit.expand,
           children: [
