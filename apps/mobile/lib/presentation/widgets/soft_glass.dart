@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
@@ -32,15 +35,47 @@ class GlassBackground extends StatelessWidget {
   }
 }
 
-/// Vài đốm sáng mờ phía sau, để lớp kính có thứ mà làm nhoè.
-class GlassGlow extends StatelessWidget {
+/// Vài đốm sáng trôi chậm phía sau lớp kính. Vị trí tính theo đồng hồ chung của app,
+/// nên đổi tab hay mở trang mới đều thấy đốm ở đúng chỗ, không bắt đầu lại.
+class GlassGlow extends StatefulWidget {
   const GlassGlow({super.key});
+
+  @override
+  State<GlassGlow> createState() => _GlassGlowState();
+}
+
+class _GlassGlowState extends State<GlassGlow> {
+  static final _clock = Stopwatch()..start();
+  Timer? _timer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Trang bị che hoặc máy tắt hiệu ứng thì ngừng vẽ lại.
+    final move = TickerMode.of(context) && !MediaQuery.disableAnimationsOf(context);
+    _timer?.cancel();
+    _timer = move
+        ? Timer.periodic(const Duration(milliseconds: 50), (_) => setState(() {}))
+        : null;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final strength = Theme.of(context).brightness == Brightness.dark ? 0.55 : 0.38;
-    Widget blob(Alignment at, Color color, double size) => Align(
-          alignment: at,
+    final t = _clock.elapsedMilliseconds / 1000;
+    // [period]: số giây đi hết một vòng.
+    Widget blob(Alignment at, Color color, double size, double period) {
+      final a = t * 2 * pi / period;
+      return Align(
+        alignment: at,
+        child: Transform.translate(
+          offset: Offset(90 * sin(a), 120 * sin(a * 0.7)),
           child: Container(
             width: size,
             height: size,
@@ -51,16 +86,21 @@ class GlassGlow extends StatelessWidget {
               ),
             ),
           ),
-        );
+        ),
+      );
+    }
+
     return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          blob(const Alignment(1.6, -0.9), Brand.violet, 420),
-          blob(const Alignment(-1.8, -0.1), Brand.sky, 360),
-          blob(const Alignment(1.5, 0.6), Brand.magenta, 340),
-          blob(const Alignment(-1.4, 1.1), Brand.violet, 380),
-        ],
+      child: RepaintBoundary(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            blob(const Alignment(1.6, -0.9), Brand.violet, 420, 47),
+            blob(const Alignment(-1.8, -0.1), Brand.sky, 360, -39),
+            blob(const Alignment(1.5, 0.6), Brand.magenta, 340, 31),
+            blob(const Alignment(-1.4, 1.1), Brand.violet, 380, -53),
+          ],
+        ),
       ),
     );
   }

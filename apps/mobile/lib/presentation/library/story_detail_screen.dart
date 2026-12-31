@@ -25,6 +25,7 @@ import 'cover_picker_screen.dart';
 import '../../application/cover_providers.dart';
 import '../widgets/cover_tint.dart';
 import '../widgets/soft_glass.dart';
+import '../widgets/tag_section.dart';
 
 List<String> extractCharacterNamesFromAi(String rawText) {
   final names = rawText
@@ -257,6 +258,8 @@ class _StoryDetailScreenState extends ConsumerState<StoryDetailScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 16),
+          TagSection(story: story),
           const SizedBox(height: 16),
           Text('Notes', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
