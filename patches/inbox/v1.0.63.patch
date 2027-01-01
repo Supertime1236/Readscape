@@ -1,0 +1,374 @@
+diff --git a/apps/mobile/lib/presentation/library/library_screen.dart b/apps/mobile/lib/presentation/library/library_screen.dart
+index 17c8a30..7626b80 100644
+--- a/apps/mobile/lib/presentation/library/library_screen.dart
++++ b/apps/mobile/lib/presentation/library/library_screen.dart
+@@ -8,6 +8,7 @@ import '../../core/di/providers.dart';
+ import '../../domain/models/enums.dart';
+ import '../../domain/models/story.dart';
+ import '../reading/open_reading_tab.dart';
++import '../widgets/motion.dart';
+ import '../widgets/readscape_loading.dart';
+ import '../widgets/story_tile.dart';
+ import 'add_story_sheet.dart';
+@@ -260,7 +261,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+               return GestureDetector(
+                 key: ValueKey(story.id),
+                 onLongPress: () => _storyActions(context, ref, story),
+-                child: StoryTile(
++                child: FadeIn(child: PressScale(child: StoryTile(
+                 story: story,
+                 onOpenTab: () => openReadingTab(context, story),
+                 onToggleFavorite: () => ref
+@@ -271,7 +272,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+                   Navigator.of(context).push(MaterialPageRoute<void>(
+                       builder: (_) => StoryDetailScreen(storyId: story.id)));
+                 },
+-              ));
++              ))));
+             },
+           );
+         },
+diff --git a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+index 834018f..069aae8 100644
+--- a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
++++ b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+@@ -536,6 +536,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+     _js(readerPageScript);
+     _js('window.__blr&&window.__blr.setDim($_dim)');
+     _applyTone();
++    _lockForResume(_currentUrl);
+     _js('window.__blrTap=$_tapScroll;$_tapScript');
+   }
+ 
+@@ -847,6 +848,15 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+     }
+   }
+ 
++  /// Có chỗ đọc dở thì khóa kéo ngay, trước khi trang tải xong.
++  Future<void> _lockForResume(String url) async {
++    final opened = _savedAtOpen;
++    if (opened == null || opened.key != _scrollKey(url)) return;
++    final ratio = await opened.ratio;
++    if (ratio == null || ratio < 0.02 || !mounted || _currentUrl != url) return;
++    _js('window.__blr&&window.__blr.lock()');
++  }
++
+   Future<void> _restoreScroll(String url) async {
+     // Opened from a bookmark: go to the saved spot, not the last position.
+     final start = widget.startUrl;
+diff --git a/apps/mobile/lib/presentation/reading/reader_scripts.dart b/apps/mobile/lib/presentation/reading/reader_scripts.dart
+index 717adbf..5e98b63 100644
+--- a/apps/mobile/lib/presentation/reading/reader_scripts.dart
++++ b/apps/mobile/lib/presentation/reading/reader_scripts.dart
+@@ -176,15 +176,46 @@ const readerPageScript = readerEarlyScript +
+   // and stop the moment the reader touches the page.
+   var userMoved = false;
+   ['touchstart', 'wheel', 'keydown'].forEach(function (e) {
+-    window.addEventListener(e, function () { userMoved = true; }, { passive: true });
++    window.addEventListener(e, function () { if (!restoring) userMoved = true; }, { passive: true });
+   });
+   // Quảng cáo bị gỡ và ảnh tải dần làm trang đổi chiều cao, nên bám vị trí cũ
+   // tới khi trang đứng yên. Dừng ngay khi người đọc chạm vào.
+-  var restoreIv = null;
++  var restoreIv = null, lockT = null, lockDone = false;
++  function unlock() {
++    clearInterval(restoreIv);
++    clearTimeout(lockT);
++    restoring = false;
++    lockDone = true;
++    var el = document.getElementById('blr-lock');
++    if (el) el.remove();
++  }
++  // Khóa kéo truyện cho tới khi về đúng chỗ đọc cũ.
++  B.lock = function () {
++    if (lockDone || document.getElementById('blr-lock')) return;
++    restoring = true;
++    var el = document.createElement('div');
++    el.id = 'blr-lock';
++    el.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;touch-action:none;' +
++      'background:rgba(0,0,0,.35);display:flex;flex-direction:column;align-items:center;' +
++      'justify-content:center;color:#fff;font:15px sans-serif';
++    el.innerHTML = '<div>Đang về chỗ đọc cũ…</div><button style="margin-top:14px;padding:8px 22px;' +
++      'border:0;border-radius:18px;background:#8b5cf6;color:#fff">Bỏ qua</button>';
++    ['touchstart', 'touchmove', 'touchend', 'wheel', 'click'].forEach(function (n) {
++      el.addEventListener(n, function (e) {
++        e.stopPropagation();
++        if (n === 'touchmove' || n === 'wheel') e.preventDefault();
++      }, { passive: false });
++    });
++    el.querySelector('button').addEventListener('click', function () { userMoved = true; unlock(); });
++    document.documentElement.appendChild(el);
++    lockT = setTimeout(unlock, 35000); // không bao giờ khóa mãi
++  };
+   B.restore = function (ratio) {
+     var tries = 0, stable = 0, lastMax = -1;
+     clearInterval(restoreIv);
+-    restoring = true;
++    if (userMoved) return unlock();
++    lockDone = false;
++    B.lock();
+     try { sweep(); } catch (e) {}
+     restoreIv = setInterval(function () {
+       tries++;
+@@ -192,8 +223,7 @@ const readerPageScript = readerEarlyScript +
+       stable = m.max === lastMax ? stable + 1 : 0;
+       lastMax = m.max;
+       if (userMoved || tries > 100 || (tries > 20 && stable >= 10)) {
+-        clearInterval(restoreIv);
+-        restoring = false;
++        unlock();
+         return;
+       }
+       if (m.max > 0) window.scrollTo(0, Math.round(m.max * ratio));
+@@ -237,7 +267,7 @@ const readerPageScript = readerEarlyScript +
+   }
+   window.addEventListener('touchstart', function (e) {
+     endPull(false);
+-    if (e.touches.length !== 1) return;
++    if (restoring || e.touches.length !== 1) return;
+     fromX = e.touches[0].clientX;
+     fromY = e.touches[0].clientY;
+     if (fromY < window.innerHeight / 2) return;
+@@ -735,7 +765,16 @@ const readerPageScript = readerEarlyScript +
+     var n = w * h, mark = new Uint8Array(n), st = new Int32Array(n), top = 0, count = 0;
+     // Chỉ trắng tinh của giấy; da sáng màu thường ngả màu hoặc dưới 248.
+     function white(p) { var k = p * 4; return d[k] >= 248 && d[k + 1] >= 248 && d[k + 2] >= 248; }
+-    function push(p, v) { if (!mark[p] && (v === 2 || white(p))) { mark[p] = v; st[top++] = p; } }
++    // Viền xám nhạt còn sót do khử răng cưa.
++    function fringe(p) {
++      var k = p * 4, lo = Math.min(d[k], d[k + 1], d[k + 2]);
++      return lo >= 232 && Math.max(d[k], d[k + 1], d[k + 2]) - lo <= 10;
++    }
++    function push(p, v) {
++      if (mark[p] || !(v === 2 || (v === 3 ? fringe(p) : white(p)))) return;
++      mark[p] = v === 3 ? 1 : v;
++      st[top++] = p;
++    }
+     function around(p, v) {
+       var x = p % w;
+       if (x > 0) push(p - 1, v);
+@@ -748,13 +787,17 @@ const readerPageScript = readerEarlyScript +
+     var full = new Uint8Array(bw * bh).fill(1), seen = new Uint8Array(bw * bh), q = [];
+     for (var p0 = 0; p0 < n; p0++) if (!white(p0)) full[((p0 / w / b) | 0) * bw + (((p0 % w) / b) | 0)] = 0;
+     function block(c) { if (full[c] && !seen[c]) { seen[c] = 1; q.push(c); } }
+-    for (var y = 0; y < bh; y++) { block(y * bw); block(y * bw + bw - 1); }
+-    for (var at = 0; at < q.length; at++) {
+-      var c = q[at], cx = c % bw, cy = (c / bw) | 0;
+-      if (cx > 0) block(c - 1);
+-      if (cx < bw - 1) block(c + 1);
+-      if (cy > 0) block(c - bw);
+-      if (cy < bh - 1) block(c + bw);
++    function spread(from) {
++      for (var at = from; at < q.length; at++) {
++        var c = q[at], cx = c % bw, cy = (c / bw) | 0;
++        if (cx > 0) block(c - 1);
++        if (cx < bw - 1) block(c + 1);
++        if (cy > 0) block(c - bw);
++        if (cy < bh - 1) block(c + bw);
++      }
++    }
++    function paint(c) {
++      var cx = c % bw, cy = (c / bw) | 0;
+       for (var yy = cy * b; yy < Math.min(h, (cy + 1) * b); yy++) {
+         for (var xx = cx * b; xx < Math.min(w, (cx + 1) * b); xx++) {
+           mark[yy * w + xx] = 1;
+@@ -763,12 +806,31 @@ const readerPageScript = readerEarlyScript +
+         }
+       }
+     }
+-    if (count < n * 0.08) return false;
++    for (var y = 0; y < bh; y++) { block(y * bw); block(y * bw + bw - 1); }
++    spread(0);
++    q.forEach(paint);
++    // Mảng không chạm mép bên: chỉ tô khi là khoảng trống lớn, đặc (bong bóng có chữ thì rỗ),
++    // hoặc là dải nền chạy gần hết chiều ngang ở đầu/cuối ảnh.
++    for (var c0 = 0; c0 < bw * bh; c0++) {
++      if (!full[c0] || seen[c0]) continue;
++      var from = q.length;
++      block(c0);
++      spread(from);
++      var part = q.slice(from), l = bw, r = 0, t = bh, bt = 0;
++      part.forEach(function (c) {
++        var cx = c % bw, cy = (c / bw) | 0;
++        l = Math.min(l, cx); r = Math.max(r, cx); t = Math.min(t, cy); bt = Math.max(bt, cy);
++      });
++      var solid = part.length >= bw * bw * 0.15 && part.length >= (r - l + 1) * (bt - t + 1) * 0.92;
++      var band = (t === 0 || bt === bh - 1) && r - l + 1 >= bw * 0.9;
++      if (solid || band) part.forEach(paint);
++    }
++    if (count < n * 0.04) return false;
+     // Nới thêm tối đa một ô để sát viền, quanh chữ.
+     for (var step = 0; step < b && top; step++) {
+       var edge = st.slice(0, top);
+       top = 0;
+-      for (var e = 0; e < edge.length; e++) around(edge[e], 1);
++      for (var e = 0; e < edge.length; e++) around(edge[e], 3);
+     }
+     top = 0;
+     // Small blobs floating on the background are loose text: lighten so it stays readable.
+diff --git a/apps/mobile/lib/presentation/shell.dart b/apps/mobile/lib/presentation/shell.dart
+index 1a8db3c..80a3b8a 100644
+--- a/apps/mobile/lib/presentation/shell.dart
++++ b/apps/mobile/lib/presentation/shell.dart
+@@ -17,6 +17,7 @@ import 'home/home_screen.dart';
+ import 'library/library_screen.dart';
+ import 'reading/reading_screen.dart';
+ import 'settings/settings_screen.dart';
++import 'widgets/motion.dart';
+ import 'widgets/glow_nav_bar.dart';
+ import 'widgets/update_dialog.dart';
+ import 'statistics/statistics_screen.dart';
+@@ -229,10 +230,13 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
+     return Scaffold(
+       // Nội dung chạy xuống sau thanh điều hướng để lớp kính có thứ mà làm mờ.
+       extendBody: true,
+-      body: IndexedStack(
++      body: PageFlip(
+         index: index,
+-        // Home tự chừa đáy; các trang khác được đệm sẵn nên không bị che.
+-        children: [_pages.first, for (final page in _pages.skip(1)) _AboveNavBar(page)],
++        child: IndexedStack(
++          index: index,
++          // Home tự chừa đáy; các trang khác được đệm sẵn nên không bị che.
++          children: [_pages.first, for (final page in _pages.skip(1)) _AboveNavBar(page)],
++        ),
+       ),
+       floatingActionButton: Platform.isAndroid && index != 1
+           ? FloatingActionButton.small(
+diff --git a/apps/mobile/lib/presentation/widgets/motion.dart b/apps/mobile/lib/presentation/widgets/motion.dart
+new file mode 100644
+index 0000000..2d5fc57
+--- /dev/null
++++ b/apps/mobile/lib/presentation/widgets/motion.dart
+@@ -0,0 +1,102 @@
++import 'dart:math';
++
++import 'package:flutter/material.dart';
++
++/// Hiện dần và trượt nhẹ lên khi xuất hiện lần đầu.
++class FadeIn extends StatelessWidget {
++  const FadeIn({super.key, required this.child});
++  final Widget child;
++
++  @override
++  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
++        tween: Tween(begin: 0, end: 1),
++        duration: MediaQuery.disableAnimationsOf(context)
++            ? Duration.zero
++            : const Duration(milliseconds: 320),
++        curve: Curves.easeOutCubic,
++        child: child,
++        builder: (_, v, child) => Opacity(
++          opacity: v,
++          child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: child),
++        ),
++      );
++}
++
++/// Nhún nhẹ khi chạm, không giành sự kiện chạm của con.
++class PressScale extends StatefulWidget {
++  const PressScale({super.key, required this.child});
++  final Widget child;
++
++  @override
++  State<PressScale> createState() => _PressScaleState();
++}
++
++class _PressScaleState extends State<PressScale> {
++  bool _down = false;
++
++  void _set(bool v) {
++    if (mounted && v != _down) setState(() => _down = v);
++  }
++
++  @override
++  Widget build(BuildContext context) => Listener(
++        onPointerDown: (_) => _set(true),
++        onPointerUp: (_) => _set(false),
++        onPointerCancel: (_) => _set(false),
++        child: AnimatedScale(
++          scale: _down && !MediaQuery.disableAnimationsOf(context) ? 0.97 : 1,
++          duration: const Duration(milliseconds: 120),
++          child: widget.child,
++        ),
++      );
++}
++
++/// Lật như trang sách mỗi khi [index] đổi; giữ nguyên trạng thái của [child].
++class PageFlip extends StatefulWidget {
++  const PageFlip({super.key, required this.index, required this.child});
++  final int index;
++  final Widget child;
++
++  @override
++  State<PageFlip> createState() => _PageFlipState();
++}
++
++class _PageFlipState extends State<PageFlip> with SingleTickerProviderStateMixin {
++  late final _c = AnimationController(
++      vsync: this, duration: const Duration(milliseconds: 420), value: 1);
++  int _dir = 1;
++
++  @override
++  void didUpdateWidget(PageFlip old) {
++    super.didUpdateWidget(old);
++    if (old.index == widget.index) return;
++    _dir = widget.index > old.index ? 1 : -1;
++    if (!MediaQuery.disableAnimationsOf(context)) _c.forward(from: 0);
++  }
++
++  @override
++  void dispose() {
++    _c.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) => AnimatedBuilder(
++        animation: _c,
++        child: widget.child,
++        builder: (_, child) {
++          final rest = 1 - Curves.easeOutCubic.transform(_c.value);
++          return Opacity(
++            opacity: 1 - rest * 0.6,
++            child: Transform(
++              // Gáy sách nằm ở phía ngược với hướng đi.
++              alignment: _dir > 0 ? Alignment.centerLeft : Alignment.centerRight,
++              transform: Matrix4.identity()
++                ..setEntry(3, 2, 0.001)
++                ..rotateY(_dir * rest * pi / 3),
++              child: child,
++            ),
++          );
++        },
++      );
++}
+diff --git a/apps/mobile/lib/presentation/widgets/soft_glass.dart b/apps/mobile/lib/presentation/widgets/soft_glass.dart
+index b306ac7..9554be0 100644
+--- a/apps/mobile/lib/presentation/widgets/soft_glass.dart
++++ b/apps/mobile/lib/presentation/widgets/soft_glass.dart
+@@ -4,6 +4,7 @@ import 'dart:math';
+ import 'package:flutter/material.dart';
+ 
+ import '../theme.dart';
++import 'motion.dart';
+ 
+ /// Nền gradient và đốm sáng giống trang chủ, nằm sau mỗi trang.
+ class GlassBackground extends StatelessWidget {
+@@ -139,9 +140,13 @@ class SoftCard extends StatelessWidget {
+   final EdgeInsetsGeometry? margin;
+ 
+   @override
+-  Widget build(BuildContext context) => Card(
+-        margin: margin,
+-        child: Ink(decoration: BoxDecoration(gradient: glassSheen(context)), child: child),
++  Widget build(BuildContext context) => FadeIn(
++        child: PressScale(
++          child: Card(
++            margin: margin,
++            child: Ink(decoration: BoxDecoration(gradient: glassSheen(context)), child: child),
++          ),
++        ),
+       );
+ }
+ 
