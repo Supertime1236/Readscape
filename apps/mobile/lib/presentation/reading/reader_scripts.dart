@@ -176,15 +176,46 @@ const readerPageScript = readerEarlyScript +
   // and stop the moment the reader touches the page.
   var userMoved = false;
   ['touchstart', 'wheel', 'keydown'].forEach(function (e) {
-    window.addEventListener(e, function () { userMoved = true; }, { passive: true });
+    window.addEventListener(e, function () { if (!restoring) userMoved = true; }, { passive: true });
   });
   // Quảng cáo bị gỡ và ảnh tải dần làm trang đổi chiều cao, nên bám vị trí cũ
   // tới khi trang đứng yên. Dừng ngay khi người đọc chạm vào.
-  var restoreIv = null;
+  var restoreIv = null, lockT = null, lockDone = false;
+  function unlock() {
+    clearInterval(restoreIv);
+    clearTimeout(lockT);
+    restoring = false;
+    lockDone = true;
+    var el = document.getElementById('blr-lock');
+    if (el) el.remove();
+  }
+  // Khóa kéo truyện cho tới khi về đúng chỗ đọc cũ.
+  B.lock = function () {
+    if (lockDone || document.getElementById('blr-lock')) return;
+    restoring = true;
+    var el = document.createElement('div');
+    el.id = 'blr-lock';
+    el.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;touch-action:none;' +
+      'background:rgba(0,0,0,.35);display:flex;flex-direction:column;align-items:center;' +
+      'justify-content:center;color:#fff;font:15px sans-serif';
+    el.innerHTML = '<div>Đang về chỗ đọc cũ…</div><button style="margin-top:14px;padding:8px 22px;' +
+      'border:0;border-radius:18px;background:#8b5cf6;color:#fff">Bỏ qua</button>';
+    ['touchstart', 'touchmove', 'touchend', 'wheel', 'click'].forEach(function (n) {
+      el.addEventListener(n, function (e) {
+        e.stopPropagation();
+        if (n === 'touchmove' || n === 'wheel') e.preventDefault();
+      }, { passive: false });
+    });
+    el.querySelector('button').addEventListener('click', function () { userMoved = true; unlock(); });
+    document.documentElement.appendChild(el);
+    lockT = setTimeout(unlock, 35000); // không bao giờ khóa mãi
+  };
   B.restore = function (ratio) {
     var tries = 0, stable = 0, lastMax = -1;
     clearInterval(restoreIv);
-    restoring = true;
+    if (userMoved) return unlock();
+    lockDone = false;
+    B.lock();
     try { sweep(); } catch (e) {}
     restoreIv = setInterval(function () {
       tries++;
@@ -192,8 +223,7 @@ const readerPageScript = readerEarlyScript +
       stable = m.max === lastMax ? stable + 1 : 0;
       lastMax = m.max;
       if (userMoved || tries > 100 || (tries > 20 && stable >= 10)) {
-        clearInterval(restoreIv);
-        restoring = false;
+        unlock();
         return;
       }
       if (m.max > 0) window.scrollTo(0, Math.round(m.max * ratio));
@@ -237,7 +267,7 @@ const readerPageScript = readerEarlyScript +
   }
   window.addEventListener('touchstart', function (e) {
     endPull(false);
-    if (e.touches.length !== 1) return;
+    if (restoring || e.touches.length !== 1) return;
     fromX = e.touches[0].clientX;
     fromY = e.touches[0].clientY;
     if (fromY < window.innerHeight / 2) return;
@@ -735,7 +765,16 @@ const readerPageScript = readerEarlyScript +
     var n = w * h, mark = new Uint8Array(n), st = new Int32Array(n), top = 0, count = 0;
     // Chỉ trắng tinh của giấy; da sáng màu thường ngả màu hoặc dưới 248.
     function white(p) { var k = p * 4; return d[k] >= 248 && d[k + 1] >= 248 && d[k + 2] >= 248; }
-    function push(p, v) { if (!mark[p] && (v === 2 || white(p))) { mark[p] = v; st[top++] = p; } }
+    // Viền xám nhạt còn sót do khử răng cưa.
+    function fringe(p) {
+      var k = p * 4, lo = Math.min(d[k], d[k + 1], d[k + 2]);
+      return lo >= 232 && Math.max(d[k], d[k + 1], d[k + 2]) - lo <= 10;
+    }
+    function push(p, v) {
+      if (mark[p] || !(v === 2 || (v === 3 ? fringe(p) : white(p)))) return;
+      mark[p] = v === 3 ? 1 : v;
+      st[top++] = p;
+    }
     function around(p, v) {
       var x = p % w;
       if (x > 0) push(p - 1, v);
@@ -748,13 +787,17 @@ const readerPageScript = readerEarlyScript +
     var full = new Uint8Array(bw * bh).fill(1), seen = new Uint8Array(bw * bh), q = [];
     for (var p0 = 0; p0 < n; p0++) if (!white(p0)) full[((p0 / w / b) | 0) * bw + (((p0 % w) / b) | 0)] = 0;
     function block(c) { if (full[c] && !seen[c]) { seen[c] = 1; q.push(c); } }
-    for (var y = 0; y < bh; y++) { block(y * bw); block(y * bw + bw - 1); }
-    for (var at = 0; at < q.length; at++) {
-      var c = q[at], cx = c % bw, cy = (c / bw) | 0;
-      if (cx > 0) block(c - 1);
-      if (cx < bw - 1) block(c + 1);
-      if (cy > 0) block(c - bw);
-      if (cy < bh - 1) block(c + bw);
+    function spread(from) {
+      for (var at = from; at < q.length; at++) {
+        var c = q[at], cx = c % bw, cy = (c / bw) | 0;
+        if (cx > 0) block(c - 1);
+        if (cx < bw - 1) block(c + 1);
+        if (cy > 0) block(c - bw);
+        if (cy < bh - 1) block(c + bw);
+      }
+    }
+    function paint(c) {
+      var cx = c % bw, cy = (c / bw) | 0;
       for (var yy = cy * b; yy < Math.min(h, (cy + 1) * b); yy++) {
         for (var xx = cx * b; xx < Math.min(w, (cx + 1) * b); xx++) {
           mark[yy * w + xx] = 1;
@@ -763,12 +806,31 @@ const readerPageScript = readerEarlyScript +
         }
       }
     }
-    if (count < n * 0.08) return false;
+    for (var y = 0; y < bh; y++) { block(y * bw); block(y * bw + bw - 1); }
+    spread(0);
+    q.forEach(paint);
+    // Mảng không chạm mép bên: chỉ tô khi là khoảng trống lớn, đặc (bong bóng có chữ thì rỗ),
+    // hoặc là dải nền chạy gần hết chiều ngang ở đầu/cuối ảnh.
+    for (var c0 = 0; c0 < bw * bh; c0++) {
+      if (!full[c0] || seen[c0]) continue;
+      var from = q.length;
+      block(c0);
+      spread(from);
+      var part = q.slice(from), l = bw, r = 0, t = bh, bt = 0;
+      part.forEach(function (c) {
+        var cx = c % bw, cy = (c / bw) | 0;
+        l = Math.min(l, cx); r = Math.max(r, cx); t = Math.min(t, cy); bt = Math.max(bt, cy);
+      });
+      var solid = part.length >= bw * bw * 0.15 && part.length >= (r - l + 1) * (bt - t + 1) * 0.92;
+      var band = (t === 0 || bt === bh - 1) && r - l + 1 >= bw * 0.9;
+      if (solid || band) part.forEach(paint);
+    }
+    if (count < n * 0.04) return false;
     // Nới thêm tối đa một ô để sát viền, quanh chữ.
     for (var step = 0; step < b && top; step++) {
       var edge = st.slice(0, top);
       top = 0;
-      for (var e = 0; e < edge.length; e++) around(edge[e], 1);
+      for (var e = 0; e < edge.length; e++) around(edge[e], 3);
     }
     top = 0;
     // Small blobs floating on the background are loose text: lighten so it stays readable.

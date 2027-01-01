@@ -8,6 +8,7 @@ import '../../core/di/providers.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/story.dart';
 import '../reading/open_reading_tab.dart';
+import '../widgets/motion.dart';
 import '../widgets/readscape_loading.dart';
 import '../widgets/story_tile.dart';
 import 'add_story_sheet.dart';
@@ -260,7 +261,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               return GestureDetector(
                 key: ValueKey(story.id),
                 onLongPress: () => _storyActions(context, ref, story),
-                child: StoryTile(
+                child: FadeIn(child: PressScale(child: StoryTile(
                 story: story,
                 onOpenTab: () => openReadingTab(context, story),
                 onToggleFavorite: () => ref
@@ -271,7 +272,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => StoryDetailScreen(storyId: story.id)));
                 },
-              ));
+              ))));
             },
           );
         },

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'motion.dart';
 
 /// Nền gradient và đốm sáng giống trang chủ, nằm sau mỗi trang.
 class GlassBackground extends StatelessWidget {
@@ -139,9 +140,13 @@ class SoftCard extends StatelessWidget {
   final EdgeInsetsGeometry? margin;
 
   @override
-  Widget build(BuildContext context) => Card(
-        margin: margin,
-        child: Ink(decoration: BoxDecoration(gradient: glassSheen(context)), child: child),
+  Widget build(BuildContext context) => FadeIn(
+        child: PressScale(
+          child: Card(
+            margin: margin,
+            child: Ink(decoration: BoxDecoration(gradient: glassSheen(context)), child: child),
+          ),
+        ),
       );
 }
 

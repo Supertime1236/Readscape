@@ -536,6 +536,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     _js(readerPageScript);
     _js('window.__blr&&window.__blr.setDim($_dim)');
     _applyTone();
+    _lockForResume(_currentUrl);
     _js('window.__blrTap=$_tapScroll;$_tapScript');
   }
 
@@ -845,6 +846,15 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     } catch (_) {
       // losing a scroll position is harmless
     }
+  }
+
+  /// Có chỗ đọc dở thì khóa kéo ngay, trước khi trang tải xong.
+  Future<void> _lockForResume(String url) async {
+    final opened = _savedAtOpen;
+    if (opened == null || opened.key != _scrollKey(url)) return;
+    final ratio = await opened.ratio;
+    if (ratio == null || ratio < 0.02 || !mounted || _currentUrl != url) return;
+    _js('window.__blr&&window.__blr.lock()');
   }
 
   Future<void> _restoreScroll(String url) async {
