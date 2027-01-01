@@ -536,7 +536,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     _js(readerPageScript);
     _js('window.__blr&&window.__blr.setDim($_dim)');
     _applyTone();
-    _lockForResume(_currentUrl);
+    final pageUrl = _currentUrl;
+    if (pageUrl != null) _lockForResume(pageUrl);
     _js('window.__blrTap=$_tapScroll;$_tapScript');
   }
 
