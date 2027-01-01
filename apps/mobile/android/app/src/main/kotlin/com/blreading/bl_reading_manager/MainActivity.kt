@@ -1,6 +1,7 @@
 package com.blreading.bl_reading_manager
 
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -54,6 +55,35 @@ class MainActivity : FlutterActivity() {
                     }
                     "setStory" -> {
                         ResumeWidget.save(this, call.arguments as? String ?: "")
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        // Điều khiển nhạc đang phát ở app khác (Spotify, YouTube Music...).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "readscape/music")
+            .setMethodCallHandler { call, result ->
+                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                when (call.method) {
+                    "open" -> {
+                        val app = packageManager.getLaunchIntentForPackage(call.arguments as String)
+                        if (app != null) startActivity(app)
+                        result.success(app != null)
+                    }
+                    "key" -> {
+                        val code = call.arguments as Int
+                        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                        result.success(null)
+                    }
+                    "volume" -> {
+                        audio.adjustStreamVolume(
+                            AudioManager.STREAM_MUSIC,
+                            if (call.arguments as Boolean) AudioManager.ADJUST_RAISE
+                            else AudioManager.ADJUST_LOWER,
+                            AudioManager.FLAG_SHOW_UI
+                        )
                         result.success(null)
                     }
                     else -> result.notImplemented()

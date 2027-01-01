@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/di/providers.dart';
+import 'music_sheet.dart';
 import 'reading_tone.dart';
 
 class OfflineReaderScreen extends ConsumerStatefulWidget {
@@ -62,6 +63,11 @@ class _OfflineReaderScreenState extends ConsumerState<OfflineReaderScreen> {
         title: Text('${widget.title} · Chap $_chapter',
             maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          IconButton(
+            tooltip: 'Nhạc',
+            icon: const Icon(Icons.music_note),
+            onPressed: () => showMusicSheet(context),
+          ),
           TextButton(
             onPressed: () {
               setState(() => _tone = _tone.next);

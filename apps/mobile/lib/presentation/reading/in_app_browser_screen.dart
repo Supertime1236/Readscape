@@ -20,6 +20,7 @@ import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
 import '../../domain/services/offline_service.dart';
 import '../../domain/services/url_import_service.dart';
+import 'music_sheet.dart';
 import 'reader_scripts.dart';
 import 'reading_tone.dart';
 
@@ -1480,6 +1481,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
             onPressed: _saveBookmark,
           ),
           // Nút ít dùng gom vào menu, có chữ để khỏi phải đoán biểu tượng.
+          IconButton(
+            tooltip: 'Nhạc',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.music_note, size: 23),
+            onPressed: () => showMusicSheet(context),
+          ),
           PopupMenuButton<VoidCallback>(
             tooltip: 'Thêm',
             icon: Badge(
