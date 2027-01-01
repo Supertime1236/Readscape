@@ -1,0 +1,588 @@
+diff --git a/apps/mobile/lib/application/smart_offline/smart_offline_providers.dart b/apps/mobile/lib/application/smart_offline/smart_offline_providers.dart
+index 74bcc00..570f65a 100644
+--- a/apps/mobile/lib/application/smart_offline/smart_offline_providers.dart
++++ b/apps/mobile/lib/application/smart_offline/smart_offline_providers.dart
+@@ -99,6 +99,7 @@ class SmartStats {
+     required this.chapters,
+     required this.byState,
+     required this.paused,
++    this.progress,
+   });
+ 
+   final int usedBytes;
+@@ -106,6 +107,9 @@ class SmartStats {
+   final int chapters;
+   final Map<SmartState, int> byState;
+   final bool paused;
++
++  /// Tiến trình của các chap chưa xong (0..1), null nếu không còn chap nào.
++  final double? progress;
+ }
+ 
+ final smartStatsProvider = StreamProvider<SmartStats>((ref) async* {
+@@ -116,7 +120,13 @@ final smartStatsProvider = StreamProvider<SmartStats>((ref) async* {
+     for (final e in manager.entries) {
+       byState[e.state] = (byState[e.state] ?? 0) + 1;
+     }
++    final pending = manager.entries
++        .where((e) => e.state != SmartState.completed && e.state != SmartState.failed)
++        .toList();
+     return SmartStats(
++      progress: pending.isEmpty
++          ? null
++          : pending.fold<double>(0, (a, e) => a + e.progress) / pending.length,
+       usedBytes: manager.usedBytes,
+       comics: done.map((e) => e.storyId).toSet().length,
+       chapters: done.length,
+diff --git a/apps/mobile/lib/domain/smart_offline/download_manager.dart b/apps/mobile/lib/domain/smart_offline/download_manager.dart
+index db71221..baab6cd 100644
+--- a/apps/mobile/lib/domain/smart_offline/download_manager.dart
++++ b/apps/mobile/lib/domain/smart_offline/download_manager.dart
+@@ -286,6 +286,7 @@ class DownloadManager {
+       _Dl? stopReason;
+       var failures = 0;
+       var runningBytes = 0;
++      entry.donePages = 0;
+ 
+       Future<void> worker() async {
+         while (!stop) {
+@@ -294,6 +295,9 @@ class DownloadManager {
+           final r = await _downloadOne(job, dir, i, () => runningBytes, (b) => runningBytes += b);
+           if (r == _Dl.ok) {
+             ok[i] = true;
++            entry.donePages++;
++            _notify();
++            if (entry.donePages % 5 == 0) unawaited(_save());
+           } else if (r == _Dl.failed) {
+             failures++;
+           } else {
+diff --git a/apps/mobile/lib/domain/smart_offline/smart_models.dart b/apps/mobile/lib/domain/smart_offline/smart_models.dart
+index 2debb79..d1d3abd 100644
+--- a/apps/mobile/lib/domain/smart_offline/smart_models.dart
++++ b/apps/mobile/lib/domain/smart_offline/smart_models.dart
+@@ -58,6 +58,15 @@ class SmartEntry {
+   /// Luôn là 'auto'. Nội dung tự tải bằng tay nằm ở Thư viện offline, không do lớp này quản lý.
+   final String kind;
+ 
++  /// Số ảnh đã tải xong, để hiện phần trăm.
++  int donePages = 0;
++
++  double get progress => state == SmartState.completed
++      ? 1
++      : pages <= 0
++          ? 0
++          : (donePages / pages).clamp(0, 1).toDouble();
++
+   String get key => '$storyId/$chapter';
+ 
+   Map<String, dynamic> toJson() => {
+@@ -75,6 +84,7 @@ class SmartEntry {
+         'lastOpenedAt': lastOpenedAt?.toIso8601String(),
+         'lastError': lastError,
+         'kind': kind,
++        'donePages': donePages,
+       };
+ 
+   static SmartEntry fromJson(Map<String, dynamic> j) {
+@@ -93,7 +103,8 @@ class SmartEntry {
+       ..updatedAt = d(j['updatedAt'])
+       ..verifiedAt = d(j['verifiedAt'])
+       ..lastOpenedAt = d(j['lastOpenedAt'])
+-      ..lastError = j['lastError'] as String?;
++      ..lastError = j['lastError'] as String?
++      ..donePages = (j['donePages'] as int?) ?? 0;
+   }
+ }
+ 
+diff --git a/apps/mobile/lib/presentation/library/library_screen.dart b/apps/mobile/lib/presentation/library/library_screen.dart
+index 143591f..17c8a30 100644
+--- a/apps/mobile/lib/presentation/library/library_screen.dart
++++ b/apps/mobile/lib/presentation/library/library_screen.dart
+@@ -257,8 +257,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+             itemCount: list.length < _shown ? list.length : _shown,
+             itemBuilder: (context, i) {
+               final story = list[i];
+-              return StoryTile(
++              return GestureDetector(
+                 key: ValueKey(story.id),
++                onLongPress: () => _storyActions(context, ref, story),
++                child: StoryTile(
+                 story: story,
+                 onOpenTab: () => openReadingTab(context, story),
+                 onToggleFavorite: () => ref
+@@ -269,9 +271,53 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+                   Navigator.of(context).push(MaterialPageRoute<void>(
+                       builder: (_) => StoryDetailScreen(storyId: story.id)));
+                 },
+-              );
++              ));
+             },
+           );
+         },
+       );
+ }
++
++/// Giữ lâu một bộ truyện: danh sách thao tác.
++Future<void> _storyActions(BuildContext context, WidgetRef ref, Story story) async {
++  final library = ref.read(libraryControllerProvider.notifier);
++  final action = await showModalBottomSheet<String>(
++    context: context,
++    builder: (ctx) => SafeArea(
++      child: Column(mainAxisSize: MainAxisSize.min, children: [
++        ListTile(title: Text(story.title, maxLines: 2, overflow: TextOverflow.ellipsis)),
++        const Divider(height: 1),
++        for (final (id, icon, label) in [
++          ('read', Icons.menu_book, 'Đọc ngay'),
++          ('detail', Icons.info_outline, 'Xem chi tiết'),
++          ('fav', Icons.favorite_border, story.favorite ? 'Bỏ yêu thích' : 'Yêu thích'),
++          ('delete', Icons.delete_outline, 'Xoá khỏi thư viện'),
++        ])
++          ListTile(leading: Icon(icon), title: Text(label), onTap: () => Navigator.pop(ctx, id)),
++      ]),
++    ),
++  );
++  if (action == null || !context.mounted) return;
++  if (action == 'read') {
++    await openReadingTab(context, story);
++  } else if (action == 'detail') {
++    await Navigator.of(context).push(
++        MaterialPageRoute<void>(builder: (_) => StoryDetailScreen(storyId: story.id)));
++  } else if (action == 'fav') {
++    await library.save(story.copyWith(favorite: !story.favorite));
++  } else {
++    final ok = await showDialog<bool>(
++      context: context,
++      builder: (ctx) => AlertDialog(
++        title: Text('Xoá "${story.title}"?'),
++        content: const Text('Ghi chú, nhân vật, cảnh đã lưu và lịch sử của bộ này '
++            'cũng bị xoá. Không thể hoàn tác.'),
++        actions: [
++          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
++          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xoá')),
++        ],
++      ),
++    );
++    if (ok == true) await library.delete(story.id);
++  }
++}
+diff --git a/apps/mobile/lib/presentation/reading/offline_reader_screen.dart b/apps/mobile/lib/presentation/reading/offline_reader_screen.dart
+index 3c1716d..10ce9a1 100644
+--- a/apps/mobile/lib/presentation/reading/offline_reader_screen.dart
++++ b/apps/mobile/lib/presentation/reading/offline_reader_screen.dart
+@@ -84,9 +84,14 @@ class _OfflineReaderScreenState extends ConsumerState<OfflineReaderScreen> {
+               child: InteractiveViewer(
+             minScale: 1,
+             maxScale: 4,
+-            child: ListView.builder(
+-              itemCount: files.length,
+-              itemBuilder: (_, i) => Image.file(files[i], fit: BoxFit.fitWidth),
++            child: Scrollbar(
++              thumbVisibility: true,
++              interactive: true,
++              child: ListView.builder(
++                primary: true,
++                itemCount: files.length,
++                itemBuilder: (_, i) => Image.file(files[i], fit: BoxFit.fitWidth),
++              ),
+             ),
+           ));
+         },
+diff --git a/apps/mobile/lib/presentation/reading/reader_scripts.dart b/apps/mobile/lib/presentation/reading/reader_scripts.dart
+index 3060d72..717adbf 100644
+--- a/apps/mobile/lib/presentation/reading/reader_scripts.dart
++++ b/apps/mobile/lib/presentation/reading/reader_scripts.dart
+@@ -161,9 +161,9 @@ const readerPageScript = readerEarlyScript +
+     return { y: window.scrollY || d.scrollTop || 0, max: h - window.innerHeight, vh: window.innerHeight };
+   }
+   var st = null;
+-  var loadingAll = false;
++  var loadingAll = false, restoring = false;
+   window.addEventListener('scroll', function () {
+-    if (loadingAll) return;
++    if (loadingAll || restoring) return;
+     if (st) return;
+     st = setTimeout(function () {
+       st = null;
+@@ -178,16 +178,95 @@ const readerPageScript = readerEarlyScript +
+   ['touchstart', 'wheel', 'keydown'].forEach(function (e) {
+     window.addEventListener(e, function () { userMoved = true; }, { passive: true });
+   });
++  // Quảng cáo bị gỡ và ảnh tải dần làm trang đổi chiều cao, nên bám vị trí cũ
++  // tới khi trang đứng yên. Dừng ngay khi người đọc chạm vào.
++  var restoreIv = null;
+   B.restore = function (ratio) {
+-    var tries = 0;
+-    var iv = setInterval(function () {
++    var tries = 0, stable = 0, lastMax = -1;
++    clearInterval(restoreIv);
++    restoring = true;
++    try { sweep(); } catch (e) {}
++    restoreIv = setInterval(function () {
+       tries++;
+-      if (userMoved || tries > 20) { clearInterval(iv); return; }
+       var m = metrics();
++      stable = m.max === lastMax ? stable + 1 : 0;
++      lastMax = m.max;
++      if (userMoved || tries > 100 || (tries > 20 && stable >= 10)) {
++        clearInterval(restoreIv);
++        restoring = false;
++        return;
++      }
+       if (m.max > 0) window.scrollTo(0, Math.round(m.max * ratio));
+-    }, 400);
++    }, 300);
+   };
+ 
++  // ---- position bar + long-press pull-to-scroll ----------------------------
++  function overlay(id, css) {
++    var el = document.getElementById(id);
++    if (!el) {
++      el = document.createElement('div');
++      el.id = id;
++      el.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;' + css;
++      document.documentElement.appendChild(el);
++    }
++    return el;
++  }
++  function showPosition() {
++    var m = metrics();
++    if (m.max <= 0) return;
++    var r = Math.min(1, Math.max(0, m.y / m.max));
++    var thumb = Math.max(32, m.vh * m.vh / (m.max + m.vh));
++    var bar = overlay('blr-pos', 'right:2px;width:5px;border-radius:3px;background:rgba(150,110,255,.85)');
++    bar.style.height = thumb + 'px';
++    bar.style.top = r * (m.vh - thumb) + 'px';
++    var label = overlay('blr-pct', 'right:10px;padding:1px 6px;border-radius:8px;' +
++      'background:rgba(0,0,0,.55);color:#fff;font:11px sans-serif');
++    label.textContent = Math.round(r * 100) + '%';
++    label.style.top = r * (m.vh - 18) + 'px';
++  }
++  window.addEventListener('scroll', showPosition, { passive: true });
++
++  var holdT = null, pulling = false, fromX = 0, fromY = 0, pull = 0;
++  function endPull(go) {
++    clearTimeout(holdT);
++    var el = document.getElementById('blr-drag');
++    if (el) el.remove();
++    if (pulling && go && pull > 0) window.scrollBy({ top: pull, behavior: 'smooth' });
++    pulling = false;
++    pull = 0;
++  }
++  window.addEventListener('touchstart', function (e) {
++    endPull(false);
++    if (e.touches.length !== 1) return;
++    fromX = e.touches[0].clientX;
++    fromY = e.touches[0].clientY;
++    if (fromY < window.innerHeight / 2) return;
++    holdT = setTimeout(function () {
++      pulling = true;
++      overlay('blr-drag', 'right:12px;width:10px;height:10px;border-radius:5px;' +
++        'background:linear-gradient(#8b5cf6,#ec4899);top:' + fromY + 'px');
++    }, 450);
++  }, { passive: true });
++  window.addEventListener('touchmove', function (e) {
++    var t = e.touches[0];
++    if (!pulling) {
++      if (Math.abs(t.clientY - fromY) > 10 || Math.abs(t.clientX - fromX) > 10) clearTimeout(holdT);
++      return;
++    }
++    e.preventDefault();
++    pull = Math.max(0, t.clientY - fromY);
++    var el = document.getElementById('blr-drag');
++    if (el) el.style.height = Math.max(10, pull) + 'px';
++  }, { passive: false });
++  window.addEventListener('touchend', function (e) {
++    if (pulling) e.preventDefault(); // không tính là chạm
++    endPull(true);
++  }, { passive: false });
++  window.addEventListener('touchcancel', function () { endPull(false); });
++  window.addEventListener('contextmenu', function (e) {
++    if (pulling) e.preventDefault();
++  });
++
+   // ---- chapter images: remove GIF ads, keep only static story images ------
+   // Chapter pages = big, tall-ish static images. Work out which host serves them
+   // and which element holds them all, remove every GIF ad anywhere on the page
+@@ -654,7 +733,8 @@ const readerPageScript = readerEarlyScript +
+   // bubbles, eyes and clothes stay white.
+   function blacken(d, w, h) {
+     var n = w * h, mark = new Uint8Array(n), st = new Int32Array(n), top = 0, count = 0;
+-    function white(p) { var k = p * 4; return d[k] >= 238 && d[k + 1] >= 238 && d[k + 2] >= 238; }
++    // Chỉ trắng tinh của giấy; da sáng màu thường ngả màu hoặc dưới 248.
++    function white(p) { var k = p * 4; return d[k] >= 248 && d[k + 1] >= 248 && d[k + 2] >= 248; }
+     function push(p, v) { if (!mark[p] && (v === 2 || white(p))) { mark[p] = v; st[top++] = p; } }
+     function around(p, v) {
+       var x = p % w;
+@@ -663,9 +743,34 @@ const readerPageScript = readerEarlyScript +
+       if (p >= w) push(p - w, v);
+       if (p < n - w) push(p + w, v);
+     }
+-    for (var y = 0; y < h; y++) { push(y * w, 1); push(y * w + w - 1, 1); }
+-    while (top) { count++; around(st[--top], 1); }
+-    if (count < n * 0.05) return false;
++    // Lan theo từng ô vuông trắng hoàn toàn: khe hẹp và mảng trắng nhỏ không lọt qua.
++    var b = Math.max(8, Math.round(w / 40)), bw = Math.ceil(w / b), bh = Math.ceil(h / b);
++    var full = new Uint8Array(bw * bh).fill(1), seen = new Uint8Array(bw * bh), q = [];
++    for (var p0 = 0; p0 < n; p0++) if (!white(p0)) full[((p0 / w / b) | 0) * bw + (((p0 % w) / b) | 0)] = 0;
++    function block(c) { if (full[c] && !seen[c]) { seen[c] = 1; q.push(c); } }
++    for (var y = 0; y < bh; y++) { block(y * bw); block(y * bw + bw - 1); }
++    for (var at = 0; at < q.length; at++) {
++      var c = q[at], cx = c % bw, cy = (c / bw) | 0;
++      if (cx > 0) block(c - 1);
++      if (cx < bw - 1) block(c + 1);
++      if (cy > 0) block(c - bw);
++      if (cy < bh - 1) block(c + bw);
++      for (var yy = cy * b; yy < Math.min(h, (cy + 1) * b); yy++) {
++        for (var xx = cx * b; xx < Math.min(w, (cx + 1) * b); xx++) {
++          mark[yy * w + xx] = 1;
++          st[top++] = yy * w + xx;
++          count++;
++        }
++      }
++    }
++    if (count < n * 0.08) return false;
++    // Nới thêm tối đa một ô để sát viền, quanh chữ.
++    for (var step = 0; step < b && top; step++) {
++      var edge = st.slice(0, top);
++      top = 0;
++      for (var e = 0; e < edge.length; e++) around(edge[e], 1);
++    }
++    top = 0;
+     // Small blobs floating on the background are loose text: lighten so it stays readable.
+     var lim = Math.round(w * 0.08);
+     for (var s0 = 0; s0 < n; s0++) {
+diff --git a/apps/mobile/lib/presentation/settings/smart_offline_manage_screen.dart b/apps/mobile/lib/presentation/settings/smart_offline_manage_screen.dart
+index fd4cf1f..7861648 100644
+--- a/apps/mobile/lib/presentation/settings/smart_offline_manage_screen.dart
++++ b/apps/mobile/lib/presentation/settings/smart_offline_manage_screen.dart
+@@ -83,6 +83,7 @@ class SmartOfflineManageScreen extends ConsumerWidget {
+                           title: Text('Chap ${e.chapter}'),
+                           subtitle: Text([
+                             e.state.label,
++                            if (e.state != SmartState.completed) '${(e.progress * 100).floor()}%',
+                             if (e.state == SmartState.completed) formatBytes(e.bytes),
+                             if (e.state == SmartState.completed && e.optimizedPages > 0) 'đã tối ưu',
+                             if (e.state != SmartState.completed && e.lastError != null) e.lastError!,
+diff --git a/apps/mobile/lib/presentation/settings/smart_offline_section.dart b/apps/mobile/lib/presentation/settings/smart_offline_section.dart
+index b1a437c..9940d87 100644
+--- a/apps/mobile/lib/presentation/settings/smart_offline_section.dart
++++ b/apps/mobile/lib/presentation/settings/smart_offline_section.dart
+@@ -142,6 +142,11 @@ class SmartOfflineSection extends ConsumerWidget {
+                     '${stats?.comics ?? 0} truyện, ${stats?.chapters ?? 0} chương tự tải',
+                     style: Theme.of(context).textTheme.bodySmall,
+                   ),
++                  if (stats?.progress != null) ...[
++                    const SizedBox(height: 8),
++                    Text('Đang tải: ${(stats!.progress! * 100).floor()}%'),
++                    LinearProgressIndicator(value: stats.progress),
++                  ],
+                   if (stats != null && stats.byState.isNotEmpty)
+                     Padding(
+                       padding: const EdgeInsets.only(top: 6),
+diff --git a/apps/mobile/lib/presentation/widgets/bl_art.dart b/apps/mobile/lib/presentation/widgets/bl_art.dart
+new file mode 100644
+index 0000000..3ee6fff
+--- /dev/null
++++ b/apps/mobile/lib/presentation/widgets/bl_art.dart
+@@ -0,0 +1,112 @@
++import 'package:flutter/material.dart';
++
++import '../theme.dart';
++
++/// Hình vẽ riêng cho sở thích: hai chàng trai và một trái tim.
++class CoupleArt extends StatelessWidget {
++  const CoupleArt({super.key});
++
++  @override
++  Widget build(BuildContext context) => const AspectRatio(
++      aspectRatio: 2.2, child: CustomPaint(painter: _CouplePainter()));
++}
++
++Path _heart(Offset c, double r) => Path()
++  ..moveTo(c.dx, c.dy + r)
++  ..cubicTo(c.dx - r * 1.6, c.dy, c.dx - r * .9, c.dy - r * 1.2, c.dx, c.dy - r * .4)
++  ..cubicTo(c.dx + r * .9, c.dy - r * 1.2, c.dx + r * 1.6, c.dy, c.dx, c.dy + r)
++  ..close();
++
++class _CouplePainter extends CustomPainter {
++  const _CouplePainter();
++
++  @override
++  void paint(Canvas canvas, Size size) {
++    final h = size.height, mid = size.width / 2;
++    final skin = Paint()..color = const Color(0xFFF6CFB4);
++    final blush = Paint()..color = const Color(0x66FF5C8A);
++    final line = Paint()
++      ..color = const Color(0xFF3A2440)
++      ..style = PaintingStyle.stroke
++      ..strokeCap = StrokeCap.round
++      ..strokeWidth = h * .018;
++
++    // [side]: -1 người bên trái, 1 người bên phải; cả hai nghiêng vào giữa.
++    void man(double side, Color hair, Color shirt) {
++      final x = mid + side * h * .58, y = h * .46, r = h * .2;
++      canvas.drawPath(
++          Path()
++            ..moveTo(x - r * 1.9, h)
++            ..quadraticBezierTo(x - r * 1.7, y + r * 1.25, x, y + r * 1.25)
++            ..quadraticBezierTo(x + r * 1.7, y + r * 1.25, x + r * 1.9, h)
++            ..close(),
++          Paint()..color = shirt);
++      canvas.drawRect(Rect.fromLTWH(x - r * .3, y + r * .7, r * .6, r * .7), skin);
++      canvas.drawOval(Rect.fromCenter(center: Offset(x, y), width: r * 1.8, height: r * 2.1), skin);
++      // Tóc mái vuốt về phía người kia.
++      canvas.drawPath(
++          Path()
++            ..moveTo(x - r, y + r * .1)
++            ..cubicTo(x - r * 1.25, y - r * 1.6, x + r * 1.25, y - r * 1.6, x + r, y + r * .1)
++            ..quadraticBezierTo(x + r * .7, y - r * .55, x - side * r * .55, y - r * .6)
++            ..quadraticBezierTo(x + side * r * .1, y - r * .15, x - r, y + r * .1)
++            ..close(),
++          Paint()..color = hair);
++      final face = x - side * r * .18;
++      for (final d in [-1.0, 1.0]) {
++        canvas.drawArc(
++            Rect.fromCircle(center: Offset(face + d * r * .34, y + r * .12), radius: r * .17),
++            3.5, 2.4, false, line);
++        canvas.drawCircle(Offset(face + d * r * .48, y + r * .45), r * .13, blush);
++      }
++      canvas.drawArc(Rect.fromCircle(center: Offset(face, y + r * .42), radius: r * .2),
++          .5, 2.1, false, line);
++    }
++
++    man(-1, const Color(0xFF3A2A4D), Brand.violet);
++    man(1, const Color(0xFFD9A05B), Brand.sky);
++    canvas.drawPath(_heart(Offset(mid, h * .3), h * .15), Paint()..color = Brand.magenta);
++    for (final (dx, dy, r) in [(-.22, .12, .05), (.24, .1, .035), (.12, .56, .03)]) {
++      canvas.drawPath(_heart(Offset(mid + h * dx, h * dy), h * r),
++          Paint()..color = Brand.magenta.withValues(alpha: .7));
++    }
++  }
++
++  @override
++  bool shouldRepaint(_) => false;
++}
++
++/// Huy hiệu nhỏ cho từng nhóm tag: trái tim kèm số chấm khác nhau.
++class HeartBadge extends StatelessWidget {
++  const HeartBadge({super.key, required this.index});
++  final int index;
++
++  @override
++  Widget build(BuildContext context) =>
++      CustomPaint(size: const Size.square(36), painter: _BadgePainter(index));
++}
++
++class _BadgePainter extends CustomPainter {
++  const _BadgePainter(this.index);
++  final int index;
++
++  @override
++  void paint(Canvas canvas, Size size) {
++    const colors = [Brand.magenta, Brand.violet, Brand.sky];
++    final color = colors[index % colors.length];
++    final r = size.width / 2;
++    canvas.drawCircle(Offset(r, r), r, Paint()..color = color.withValues(alpha: .22));
++    // Hai trái tim lồng nhau, đổi vị trí theo nhóm.
++    final shift = (index % 2 == 0 ? 1 : -1) * r * .22;
++    canvas.drawPath(_heart(Offset(r - shift, r - r * .08), r * .36), Paint()..color = color);
++    canvas.drawPath(
++        _heart(Offset(r + shift, r + r * .18), r * .3),
++        Paint()
++          ..color = Colors.white
++          ..style = PaintingStyle.stroke
++          ..strokeWidth = 1.6);
++  }
++
++  @override
++  bool shouldRepaint(_BadgePainter old) => old.index != index;
++}
+diff --git a/apps/mobile/lib/presentation/wizard/taste_wizard_screen.dart b/apps/mobile/lib/presentation/wizard/taste_wizard_screen.dart
+index 376b9ce..61a3a78 100644
+--- a/apps/mobile/lib/presentation/wizard/taste_wizard_screen.dart
++++ b/apps/mobile/lib/presentation/wizard/taste_wizard_screen.dart
+@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ 
+ import '../../application/reading_taste.dart';
+ import '../../domain/models/tag_catalog.dart';
++import '../widgets/bl_art.dart';
+ 
+ /// Chọn sở thích trên một màn hình. Dùng khi mở app lần đầu và từ Cài đặt.
+ class TasteWizardScreen extends ConsumerStatefulWidget {
+@@ -33,6 +34,35 @@ class _TasteWizardScreenState extends ConsumerState<TasteWizardScreen> {
+     widget.onDone != null ? widget.onDone!() : Navigator.of(context).pop();
+   }
+ 
++  /// Một nhóm thu gọn được: tên nhóm, các mục đã chọn, mở ra mới thấy hết.
++  Widget _group(int n, String title, List<String> options, Set<String> picked,
++      {bool open = false}) {
++    final chosen = options.where(picked.contains).toList();
++    return Card(
++      child: ExpansionTile(
++        initiallyExpanded: open,
++        shape: const Border(),
++        leading: HeartBadge(index: n),
++        title: Text(title),
++        subtitle: chosen.isEmpty
++            ? null
++            : Text(chosen.join(', '), maxLines: 1, overflow: TextOverflow.ellipsis),
++        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
++        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
++        children: [
++          Wrap(spacing: 8, runSpacing: 4, children: [
++            for (final o in options)
++              FilterChip(
++                label: Text(o),
++                selected: picked.contains(o),
++                onSelected: (on) => setState(() => on ? picked.add(o) : picked.remove(o)),
++              ),
++          ]),
++        ],
++      ),
++    );
++  }
++
+   @override
+   Widget build(BuildContext context) {
+     // Dòng và nước phải chọn ít nhất một.
+@@ -52,34 +82,13 @@ class _TasteWizardScreenState extends ConsumerState<TasteWizardScreen> {
+             children: [
+               Expanded(
+                 child: ListView(children: [
+-                  for (var i = 0; i < _steps.length; i++) ...[
+-                    Text(_steps[i].$1, style: Theme.of(context).textTheme.titleMedium),
+-                    const SizedBox(height: 8),
+-                    Wrap(spacing: 8, runSpacing: 8, children: [
+-                      for (final o in _steps[i].$2)
+-                        FilterChip(
+-                          label: Text(o),
+-                          selected: _picked[i].contains(o),
+-                          onSelected: (on) =>
+-                              setState(() => on ? _picked[i].add(o) : _picked[i].remove(o)),
+-                        ),
+-                    ]),
+-                    const SizedBox(height: 20),
+-                  ],
++                  const CoupleArt(),
++                  const SizedBox(height: 12),
++                  for (var i = 0; i < _steps.length; i++)
++                    _group(i, _steps[i].$1, _steps[i].$2, _picked[i], open: i < 2),
+                   // Thể loại đã có ở câu "Yếu tố" nên không hỏi lại.
+-                  for (final g in tagCatalog.entries.where((e) => e.key != 'Thể loại')) ...[
+-                    Text(g.key, style: Theme.of(context).textTheme.titleSmall),
+-                    const SizedBox(height: 8),
+-                    Wrap(spacing: 8, runSpacing: 4, children: [
+-                      for (final t in g.value)
+-                        FilterChip(
+-                          label: Text(t),
+-                          selected: _tags.contains(t),
+-                          onSelected: (on) => setState(() => on ? _tags.add(t) : _tags.remove(t)),
+-                        ),
+-                    ]),
+-                    const SizedBox(height: 16),
+-                  ],
++                  for (final (n, g) in tagCatalog.entries.where((e) => e.key != 'Thể loại').indexed)
++                    _group(n + _steps.length, g.key, g.value, _tags),
+                 ]),
+               ),
+               FilledButton(
