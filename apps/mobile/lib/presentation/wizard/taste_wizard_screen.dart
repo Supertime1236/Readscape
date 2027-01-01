@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/reading_taste.dart';
 import '../../domain/models/tag_catalog.dart';
+import '../widgets/bl_art.dart';
 
 /// Chọn sở thích trên một màn hình. Dùng khi mở app lần đầu và từ Cài đặt.
 class TasteWizardScreen extends ConsumerStatefulWidget {
@@ -33,6 +34,35 @@ class _TasteWizardScreenState extends ConsumerState<TasteWizardScreen> {
     widget.onDone != null ? widget.onDone!() : Navigator.of(context).pop();
   }
 
+  /// Một nhóm thu gọn được: tên nhóm, các mục đã chọn, mở ra mới thấy hết.
+  Widget _group(int n, String title, List<String> options, Set<String> picked,
+      {bool open = false}) {
+    final chosen = options.where(picked.contains).toList();
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: open,
+        shape: const Border(),
+        leading: HeartBadge(index: n),
+        title: Text(title),
+        subtitle: chosen.isEmpty
+            ? null
+            : Text(chosen.join(', '), maxLines: 1, overflow: TextOverflow.ellipsis),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final o in options)
+              FilterChip(
+                label: Text(o),
+                selected: picked.contains(o),
+                onSelected: (on) => setState(() => on ? picked.add(o) : picked.remove(o)),
+              ),
+          ]),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Dòng và nước phải chọn ít nhất một.
@@ -52,34 +82,13 @@ class _TasteWizardScreenState extends ConsumerState<TasteWizardScreen> {
             children: [
               Expanded(
                 child: ListView(children: [
-                  for (var i = 0; i < _steps.length; i++) ...[
-                    Text(_steps[i].$1, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 8),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      for (final o in _steps[i].$2)
-                        FilterChip(
-                          label: Text(o),
-                          selected: _picked[i].contains(o),
-                          onSelected: (on) =>
-                              setState(() => on ? _picked[i].add(o) : _picked[i].remove(o)),
-                        ),
-                    ]),
-                    const SizedBox(height: 20),
-                  ],
+                  const CoupleArt(),
+                  const SizedBox(height: 12),
+                  for (var i = 0; i < _steps.length; i++)
+                    _group(i, _steps[i].$1, _steps[i].$2, _picked[i], open: i < 2),
                   // Thể loại đã có ở câu "Yếu tố" nên không hỏi lại.
-                  for (final g in tagCatalog.entries.where((e) => e.key != 'Thể loại')) ...[
-                    Text(g.key, style: Theme.of(context).textTheme.titleSmall),
-                    const SizedBox(height: 8),
-                    Wrap(spacing: 8, runSpacing: 4, children: [
-                      for (final t in g.value)
-                        FilterChip(
-                          label: Text(t),
-                          selected: _tags.contains(t),
-                          onSelected: (on) => setState(() => on ? _tags.add(t) : _tags.remove(t)),
-                        ),
-                    ]),
-                    const SizedBox(height: 16),
-                  ],
+                  for (final (n, g) in tagCatalog.entries.where((e) => e.key != 'Thể loại').indexed)
+                    _group(n + _steps.length, g.key, g.value, _tags),
                 ]),
               ),
               FilledButton(

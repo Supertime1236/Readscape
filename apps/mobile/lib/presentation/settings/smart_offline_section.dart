@@ -142,6 +142,11 @@ class SmartOfflineSection extends ConsumerWidget {
                     '${stats?.comics ?? 0} truyện, ${stats?.chapters ?? 0} chương tự tải',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  if (stats?.progress != null) ...[
+                    const SizedBox(height: 8),
+                    Text('Đang tải: ${(stats!.progress! * 100).floor()}%'),
+                    LinearProgressIndicator(value: stats.progress),
+                  ],
                   if (stats != null && stats.byState.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),

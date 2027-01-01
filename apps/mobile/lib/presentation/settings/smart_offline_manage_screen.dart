@@ -83,6 +83,7 @@ class SmartOfflineManageScreen extends ConsumerWidget {
                           title: Text('Chap ${e.chapter}'),
                           subtitle: Text([
                             e.state.label,
+                            if (e.state != SmartState.completed) '${(e.progress * 100).floor()}%',
                             if (e.state == SmartState.completed) formatBytes(e.bytes),
                             if (e.state == SmartState.completed && e.optimizedPages > 0) 'đã tối ưu',
                             if (e.state != SmartState.completed && e.lastError != null) e.lastError!,

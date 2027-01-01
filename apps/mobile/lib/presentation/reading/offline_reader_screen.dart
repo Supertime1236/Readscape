@@ -84,9 +84,14 @@ class _OfflineReaderScreenState extends ConsumerState<OfflineReaderScreen> {
               child: InteractiveViewer(
             minScale: 1,
             maxScale: 4,
-            child: ListView.builder(
-              itemCount: files.length,
-              itemBuilder: (_, i) => Image.file(files[i], fit: BoxFit.fitWidth),
+            child: Scrollbar(
+              thumbVisibility: true,
+              interactive: true,
+              child: ListView.builder(
+                primary: true,
+                itemCount: files.length,
+                itemBuilder: (_, i) => Image.file(files[i], fit: BoxFit.fitWidth),
+              ),
             ),
           ));
         },

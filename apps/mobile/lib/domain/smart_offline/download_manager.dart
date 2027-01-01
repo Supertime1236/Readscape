@@ -286,6 +286,7 @@ class DownloadManager {
       _Dl? stopReason;
       var failures = 0;
       var runningBytes = 0;
+      entry.donePages = 0;
 
       Future<void> worker() async {
         while (!stop) {
@@ -294,6 +295,9 @@ class DownloadManager {
           final r = await _downloadOne(job, dir, i, () => runningBytes, (b) => runningBytes += b);
           if (r == _Dl.ok) {
             ok[i] = true;
+            entry.donePages++;
+            _notify();
+            if (entry.donePages % 5 == 0) unawaited(_save());
           } else if (r == _Dl.failed) {
             failures++;
           } else {

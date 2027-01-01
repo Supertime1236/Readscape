@@ -58,6 +58,15 @@ class SmartEntry {
   /// Luôn là 'auto'. Nội dung tự tải bằng tay nằm ở Thư viện offline, không do lớp này quản lý.
   final String kind;
 
+  /// Số ảnh đã tải xong, để hiện phần trăm.
+  int donePages = 0;
+
+  double get progress => state == SmartState.completed
+      ? 1
+      : pages <= 0
+          ? 0
+          : (donePages / pages).clamp(0, 1).toDouble();
+
   String get key => '$storyId/$chapter';
 
   Map<String, dynamic> toJson() => {
@@ -75,6 +84,7 @@ class SmartEntry {
         'lastOpenedAt': lastOpenedAt?.toIso8601String(),
         'lastError': lastError,
         'kind': kind,
+        'donePages': donePages,
       };
 
   static SmartEntry fromJson(Map<String, dynamic> j) {
@@ -93,7 +103,8 @@ class SmartEntry {
       ..updatedAt = d(j['updatedAt'])
       ..verifiedAt = d(j['verifiedAt'])
       ..lastOpenedAt = d(j['lastOpenedAt'])
-      ..lastError = j['lastError'] as String?;
+      ..lastError = j['lastError'] as String?
+      ..donePages = (j['donePages'] as int?) ?? 0;
   }
 }
 

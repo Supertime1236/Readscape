@@ -257,8 +257,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             itemCount: list.length < _shown ? list.length : _shown,
             itemBuilder: (context, i) {
               final story = list[i];
-              return StoryTile(
+              return GestureDetector(
                 key: ValueKey(story.id),
+                onLongPress: () => _storyActions(context, ref, story),
+                child: StoryTile(
                 story: story,
                 onOpenTab: () => openReadingTab(context, story),
                 onToggleFavorite: () => ref
@@ -269,9 +271,53 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => StoryDetailScreen(storyId: story.id)));
                 },
-              );
+              ));
             },
           );
         },
       );
+}
+
+/// Giữ lâu một bộ truyện: danh sách thao tác.
+Future<void> _storyActions(BuildContext context, WidgetRef ref, Story story) async {
+  final library = ref.read(libraryControllerProvider.notifier);
+  final action = await showModalBottomSheet<String>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(title: Text(story.title, maxLines: 2, overflow: TextOverflow.ellipsis)),
+        const Divider(height: 1),
+        for (final (id, icon, label) in [
+          ('read', Icons.menu_book, 'Đọc ngay'),
+          ('detail', Icons.info_outline, 'Xem chi tiết'),
+          ('fav', Icons.favorite_border, story.favorite ? 'Bỏ yêu thích' : 'Yêu thích'),
+          ('delete', Icons.delete_outline, 'Xoá khỏi thư viện'),
+        ])
+          ListTile(leading: Icon(icon), title: Text(label), onTap: () => Navigator.pop(ctx, id)),
+      ]),
+    ),
+  );
+  if (action == null || !context.mounted) return;
+  if (action == 'read') {
+    await openReadingTab(context, story);
+  } else if (action == 'detail') {
+    await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => StoryDetailScreen(storyId: story.id)));
+  } else if (action == 'fav') {
+    await library.save(story.copyWith(favorite: !story.favorite));
+  } else {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Xoá "${story.title}"?'),
+        content: const Text('Ghi chú, nhân vật, cảnh đã lưu và lịch sử của bộ này '
+            'cũng bị xoá. Không thể hoàn tác.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xoá')),
+        ],
+      ),
+    );
+    if (ok == true) await library.delete(story.id);
+  }
 }

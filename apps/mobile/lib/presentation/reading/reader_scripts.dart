@@ -161,9 +161,9 @@ const readerPageScript = readerEarlyScript +
     return { y: window.scrollY || d.scrollTop || 0, max: h - window.innerHeight, vh: window.innerHeight };
   }
   var st = null;
-  var loadingAll = false;
+  var loadingAll = false, restoring = false;
   window.addEventListener('scroll', function () {
-    if (loadingAll) return;
+    if (loadingAll || restoring) return;
     if (st) return;
     st = setTimeout(function () {
       st = null;
@@ -178,15 +178,94 @@ const readerPageScript = readerEarlyScript +
   ['touchstart', 'wheel', 'keydown'].forEach(function (e) {
     window.addEventListener(e, function () { userMoved = true; }, { passive: true });
   });
+  // Quảng cáo bị gỡ và ảnh tải dần làm trang đổi chiều cao, nên bám vị trí cũ
+  // tới khi trang đứng yên. Dừng ngay khi người đọc chạm vào.
+  var restoreIv = null;
   B.restore = function (ratio) {
-    var tries = 0;
-    var iv = setInterval(function () {
+    var tries = 0, stable = 0, lastMax = -1;
+    clearInterval(restoreIv);
+    restoring = true;
+    try { sweep(); } catch (e) {}
+    restoreIv = setInterval(function () {
       tries++;
-      if (userMoved || tries > 20) { clearInterval(iv); return; }
       var m = metrics();
+      stable = m.max === lastMax ? stable + 1 : 0;
+      lastMax = m.max;
+      if (userMoved || tries > 100 || (tries > 20 && stable >= 10)) {
+        clearInterval(restoreIv);
+        restoring = false;
+        return;
+      }
       if (m.max > 0) window.scrollTo(0, Math.round(m.max * ratio));
-    }, 400);
+    }, 300);
   };
+
+  // ---- position bar + long-press pull-to-scroll ----------------------------
+  function overlay(id, css) {
+    var el = document.getElementById(id);
+    if (!el) {
+      el = document.createElement('div');
+      el.id = id;
+      el.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;' + css;
+      document.documentElement.appendChild(el);
+    }
+    return el;
+  }
+  function showPosition() {
+    var m = metrics();
+    if (m.max <= 0) return;
+    var r = Math.min(1, Math.max(0, m.y / m.max));
+    var thumb = Math.max(32, m.vh * m.vh / (m.max + m.vh));
+    var bar = overlay('blr-pos', 'right:2px;width:5px;border-radius:3px;background:rgba(150,110,255,.85)');
+    bar.style.height = thumb + 'px';
+    bar.style.top = r * (m.vh - thumb) + 'px';
+    var label = overlay('blr-pct', 'right:10px;padding:1px 6px;border-radius:8px;' +
+      'background:rgba(0,0,0,.55);color:#fff;font:11px sans-serif');
+    label.textContent = Math.round(r * 100) + '%';
+    label.style.top = r * (m.vh - 18) + 'px';
+  }
+  window.addEventListener('scroll', showPosition, { passive: true });
+
+  var holdT = null, pulling = false, fromX = 0, fromY = 0, pull = 0;
+  function endPull(go) {
+    clearTimeout(holdT);
+    var el = document.getElementById('blr-drag');
+    if (el) el.remove();
+    if (pulling && go && pull > 0) window.scrollBy({ top: pull, behavior: 'smooth' });
+    pulling = false;
+    pull = 0;
+  }
+  window.addEventListener('touchstart', function (e) {
+    endPull(false);
+    if (e.touches.length !== 1) return;
+    fromX = e.touches[0].clientX;
+    fromY = e.touches[0].clientY;
+    if (fromY < window.innerHeight / 2) return;
+    holdT = setTimeout(function () {
+      pulling = true;
+      overlay('blr-drag', 'right:12px;width:10px;height:10px;border-radius:5px;' +
+        'background:linear-gradient(#8b5cf6,#ec4899);top:' + fromY + 'px');
+    }, 450);
+  }, { passive: true });
+  window.addEventListener('touchmove', function (e) {
+    var t = e.touches[0];
+    if (!pulling) {
+      if (Math.abs(t.clientY - fromY) > 10 || Math.abs(t.clientX - fromX) > 10) clearTimeout(holdT);
+      return;
+    }
+    e.preventDefault();
+    pull = Math.max(0, t.clientY - fromY);
+    var el = document.getElementById('blr-drag');
+    if (el) el.style.height = Math.max(10, pull) + 'px';
+  }, { passive: false });
+  window.addEventListener('touchend', function (e) {
+    if (pulling) e.preventDefault(); // không tính là chạm
+    endPull(true);
+  }, { passive: false });
+  window.addEventListener('touchcancel', function () { endPull(false); });
+  window.addEventListener('contextmenu', function (e) {
+    if (pulling) e.preventDefault();
+  });
 
   // ---- chapter images: remove GIF ads, keep only static story images ------
   // Chapter pages = big, tall-ish static images. Work out which host serves them
@@ -654,7 +733,8 @@ const readerPageScript = readerEarlyScript +
   // bubbles, eyes and clothes stay white.
   function blacken(d, w, h) {
     var n = w * h, mark = new Uint8Array(n), st = new Int32Array(n), top = 0, count = 0;
-    function white(p) { var k = p * 4; return d[k] >= 238 && d[k + 1] >= 238 && d[k + 2] >= 238; }
+    // Chỉ trắng tinh của giấy; da sáng màu thường ngả màu hoặc dưới 248.
+    function white(p) { var k = p * 4; return d[k] >= 248 && d[k + 1] >= 248 && d[k + 2] >= 248; }
     function push(p, v) { if (!mark[p] && (v === 2 || white(p))) { mark[p] = v; st[top++] = p; } }
     function around(p, v) {
       var x = p % w;
@@ -663,9 +743,34 @@ const readerPageScript = readerEarlyScript +
       if (p >= w) push(p - w, v);
       if (p < n - w) push(p + w, v);
     }
-    for (var y = 0; y < h; y++) { push(y * w, 1); push(y * w + w - 1, 1); }
-    while (top) { count++; around(st[--top], 1); }
-    if (count < n * 0.05) return false;
+    // Lan theo từng ô vuông trắng hoàn toàn: khe hẹp và mảng trắng nhỏ không lọt qua.
+    var b = Math.max(8, Math.round(w / 40)), bw = Math.ceil(w / b), bh = Math.ceil(h / b);
+    var full = new Uint8Array(bw * bh).fill(1), seen = new Uint8Array(bw * bh), q = [];
+    for (var p0 = 0; p0 < n; p0++) if (!white(p0)) full[((p0 / w / b) | 0) * bw + (((p0 % w) / b) | 0)] = 0;
+    function block(c) { if (full[c] && !seen[c]) { seen[c] = 1; q.push(c); } }
+    for (var y = 0; y < bh; y++) { block(y * bw); block(y * bw + bw - 1); }
+    for (var at = 0; at < q.length; at++) {
+      var c = q[at], cx = c % bw, cy = (c / bw) | 0;
+      if (cx > 0) block(c - 1);
+      if (cx < bw - 1) block(c + 1);
+      if (cy > 0) block(c - bw);
+      if (cy < bh - 1) block(c + bw);
+      for (var yy = cy * b; yy < Math.min(h, (cy + 1) * b); yy++) {
+        for (var xx = cx * b; xx < Math.min(w, (cx + 1) * b); xx++) {
+          mark[yy * w + xx] = 1;
+          st[top++] = yy * w + xx;
+          count++;
+        }
+      }
+    }
+    if (count < n * 0.08) return false;
+    // Nới thêm tối đa một ô để sát viền, quanh chữ.
+    for (var step = 0; step < b && top; step++) {
+      var edge = st.slice(0, top);
+      top = 0;
+      for (var e = 0; e < edge.length; e++) around(edge[e], 1);
+    }
+    top = 0;
     // Small blobs floating on the background are loose text: lighten so it stays readable.
     var lim = Math.round(w * 0.08);
     for (var s0 = 0; s0 < n; s0++) {

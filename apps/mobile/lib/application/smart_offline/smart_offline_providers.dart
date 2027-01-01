@@ -99,6 +99,7 @@ class SmartStats {
     required this.chapters,
     required this.byState,
     required this.paused,
+    this.progress,
   });
 
   final int usedBytes;
@@ -106,6 +107,9 @@ class SmartStats {
   final int chapters;
   final Map<SmartState, int> byState;
   final bool paused;
+
+  /// Tiến trình của các chap chưa xong (0..1), null nếu không còn chap nào.
+  final double? progress;
 }
 
 final smartStatsProvider = StreamProvider<SmartStats>((ref) async* {
@@ -116,7 +120,13 @@ final smartStatsProvider = StreamProvider<SmartStats>((ref) async* {
     for (final e in manager.entries) {
       byState[e.state] = (byState[e.state] ?? 0) + 1;
     }
+    final pending = manager.entries
+        .where((e) => e.state != SmartState.completed && e.state != SmartState.failed)
+        .toList();
     return SmartStats(
+      progress: pending.isEmpty
+          ? null
+          : pending.fold<double>(0, (a, e) => a + e.progress) / pending.length,
       usedBytes: manager.usedBytes,
       comics: done.map((e) => e.storyId).toSet().length,
       chapters: done.length,
