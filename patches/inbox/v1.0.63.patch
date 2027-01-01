@@ -1,0 +1,14 @@
+diff --git a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+index 069aae8..90b8140 100644
+--- a/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
++++ b/apps/mobile/lib/presentation/reading/in_app_browser_screen.dart
+@@ -536,7 +536,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
+     _js(readerPageScript);
+     _js('window.__blr&&window.__blr.setDim($_dim)');
+     _applyTone();
+-    _lockForResume(_currentUrl);
++    final pageUrl = _currentUrl;
++    if (pageUrl != null) _lockForResume(pageUrl);
+     _js('window.__blrTap=$_tapScroll;$_tapScript');
+   }
+ 
