@@ -245,54 +245,132 @@ const readerPageScript = readerEarlyScript +
     var m = metrics();
     if (m.max <= 0) return;
     var r = Math.min(1, Math.max(0, m.y / m.max));
-    var thumb = Math.max(32, m.vh * m.vh / (m.max + m.vh));
-    var bar = overlay('blr-pos', 'right:2px;width:5px;border-radius:3px;background:rgba(150,110,255,.85)');
+    var thumb = Math.max(56, m.vh * m.vh / (m.max + m.vh));
+    var bar = overlay('blr-pos', 'right:0;width:28px;touch-action:none;' +
+      'background:linear-gradient(90deg,transparent 19px,rgba(150,110,255,.9) 19px,' +
+      'rgba(150,110,255,.9) 26px,transparent 26px)');
+    if (!bar.getAttribute('data-drag')) dragBar(bar);
     bar.style.height = thumb + 'px';
     bar.style.top = r * (m.vh - thumb) + 'px';
-    var label = overlay('blr-pct', 'right:10px;padding:1px 6px;border-radius:8px;' +
+    var label = overlay('blr-pct', 'right:28px;padding:1px 6px;border-radius:8px;' +
       'background:rgba(0,0,0,.55);color:#fff;font:11px sans-serif');
     label.textContent = Math.round(r * 100) + '%';
     label.style.top = r * (m.vh - 18) + 'px';
   }
+  // Giữ thanh bên phải rồi kéo để lướt nhanh.
+  function dragBar(bar) {
+    bar.setAttribute('data-drag', '1');
+    bar.style.pointerEvents = 'auto';
+    var grab = 0;
+    bar.addEventListener('touchstart', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      userMoved = true;
+      grab = e.touches[0].clientY - bar.getBoundingClientRect().top;
+    }, { passive: false });
+    bar.addEventListener('touchmove', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      var m = metrics(), room = m.vh - bar.offsetHeight;
+      if (room <= 0) return;
+      var r = Math.min(1, Math.max(0, (e.touches[0].clientY - grab) / room));
+      window.scrollTo(0, Math.round(r * m.max));
+      showPosition();
+    }, { passive: false });
+    bar.addEventListener('touchend', function (e) { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+  }
   window.addEventListener('scroll', showPosition, { passive: true });
 
-  var holdT = null, pulling = false, fromX = 0, fromY = 0, pull = 0;
+  // Nhấn giữ một chỗ: thanh đầy dần, thả tay thì lướt đúng đoạn đó.
+  var holdT = null, fillIv = null, pulling = false, fromX = 0, fromY = 0, fill = 0;
   function endPull(go) {
     clearTimeout(holdT);
+    clearInterval(fillIv);
     var el = document.getElementById('blr-drag');
     if (el) el.remove();
-    if (pulling && go && pull > 0) window.scrollBy({ top: pull, behavior: 'smooth' });
+    if (pulling && go && fill > 0) {
+      // Nhấn ở nửa dưới thì lướt ít hơn 10%.
+      var k = fromY > window.innerHeight / 2 ? 0.9 : 1;
+      window.scrollBy({ top: Math.round(fill * 3 * window.innerHeight * k), behavior: 'smooth' });
+    }
     pulling = false;
-    pull = 0;
+    fill = 0;
   }
   window.addEventListener('touchstart', function (e) {
     endPull(false);
     if (restoring || e.touches.length !== 1) return;
+    if (e.target.closest && e.target.closest('a,button,input,select,textarea,label,video')) return;
     fromX = e.touches[0].clientX;
     fromY = e.touches[0].clientY;
-    if (fromY < window.innerHeight / 2) return;
     holdT = setTimeout(function () {
       pulling = true;
-      overlay('blr-drag', 'right:12px;width:10px;height:10px;border-radius:5px;' +
-        'background:linear-gradient(#8b5cf6,#ec4899);top:' + fromY + 'px');
-    }, 450);
+      var box = overlay('blr-drag', 'right:34px;top:20%;height:60%;width:12px;border-radius:6px;' +
+        'background:rgba(0,0,0,.45);overflow:hidden');
+      var level = document.createElement('div');
+      level.style.cssText = 'position:absolute;top:0;width:100%;height:0;background:linear-gradient(#8b5cf6,#ec4899)';
+      box.appendChild(level);
+      var start = Date.now();
+      // Đầy sau 2 giây = 3 màn hình.
+      fillIv = setInterval(function () {
+        fill = Math.min(1, (Date.now() - start) / 2000);
+        level.style.height = fill * 100 + '%';
+      }, 40);
+    }, 300);
   }, { passive: true });
   window.addEventListener('touchmove', function (e) {
     var t = e.touches[0];
-    if (!pulling) {
-      if (Math.abs(t.clientY - fromY) > 10 || Math.abs(t.clientX - fromX) > 10) clearTimeout(holdT);
-      return;
-    }
-    e.preventDefault();
-    pull = Math.max(0, t.clientY - fromY);
-    var el = document.getElementById('blr-drag');
-    if (el) el.style.height = Math.max(10, pull) + 'px';
+    if (pulling) { e.preventDefault(); return; }
+    if (Math.abs(t.clientY - fromY) > 12 || Math.abs(t.clientX - fromX) > 12) clearTimeout(holdT);
   }, { passive: false });
   window.addEventListener('touchend', function (e) {
     if (pulling) e.preventDefault(); // không tính là chạm
     endPull(true);
   }, { passive: false });
   window.addEventListener('touchcancel', function () { endPull(false); });
+  var noCallout = document.createElement('style');
+  noCallout.textContent = 'img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}';
+  document.documentElement.appendChild(noCallout);
+
+  // ---- lớp quảng cáo che màn hình (div, iframe, video, ảnh động) ------------
+  function killOverlays() {
+    if (window.__blrNoAds) return;
+    var vw = window.innerWidth, vh = window.innerHeight, killed = false;
+    [[.5, .5], [.5, .15], [.5, .9], [.1, .5], [.9, .5], [.1, .9], [.9, .9]].forEach(function (pt) {
+      var hits = document.elementsFromPoint(vw * pt[0], vh * pt[1]);
+      for (var n = 0; n < hits.length; n++) {
+        var el = hits[n];
+        while (el && el !== document.body && el !== document.documentElement) {
+          var cs = getComputedStyle(el), z = parseInt(cs.zIndex, 10) || 0;
+          if (cs.position === 'fixed' || (cs.position === 'absolute' && z >= 10)) break;
+          el = el.parentElement;
+        }
+        if (!el || el === document.body || el === document.documentElement) continue;
+        if (/^blr-/.test(el.id) || el.closest('#blr-clean-wrap') || el.hasAttribute('data-blr-hidden')) continue;
+        // Giữ khung chứa truyện, ô đăng nhập và bước xác minh của trang.
+        if (el.scrollHeight > vh * 2 || el.querySelector('img.blr-story,input,textarea') ||
+            el.matches('input,textarea') ||
+            el.querySelector('iframe[src*="challenges.cloudflare"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"]')) continue;
+        var r = el.getBoundingClientRect();
+        var big = r.width * r.height >= vw * vh * 0.25;
+        var junk = (parseInt(getComputedStyle(el).zIndex, 10) || 0) >= 999 &&
+          (el.matches('iframe,video,ins') || el.querySelector('iframe,video,ins,a[target=_blank] img,img[src*=".gif"]'));
+        if (!big && !junk) continue;
+        el.style.setProperty('display', 'none', 'important');
+        el.setAttribute('data-blr-hidden', '1');
+        removed++;
+        killed = true;
+      }
+    });
+    if (killed) {
+      // Trang hay khóa cuộn khi bật quảng cáo: mở lại.
+      [document.documentElement, document.body].forEach(function (n) {
+        n.style.setProperty('overflow', 'auto', 'important');
+        if (getComputedStyle(n).position === 'fixed') n.style.setProperty('position', 'static', 'important');
+      });
+    }
+  }
+  setInterval(killOverlays, 1200);
+
   window.addEventListener('contextmenu', function (e) {
     if (pulling) e.preventDefault();
   });

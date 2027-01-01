@@ -17,7 +17,6 @@ import 'home/home_screen.dart';
 import 'library/library_screen.dart';
 import 'reading/reading_screen.dart';
 import 'settings/settings_screen.dart';
-import 'widgets/motion.dart';
 import 'widgets/glow_nav_bar.dart';
 import 'widgets/update_dialog.dart';
 import 'statistics/statistics_screen.dart';
@@ -230,13 +229,10 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     return Scaffold(
       // Nội dung chạy xuống sau thanh điều hướng để lớp kính có thứ mà làm mờ.
       extendBody: true,
-      body: PageFlip(
+      body: IndexedStack(
         index: index,
-        child: IndexedStack(
-          index: index,
-          // Home tự chừa đáy; các trang khác được đệm sẵn nên không bị che.
-          children: [_pages.first, for (final page in _pages.skip(1)) _AboveNavBar(page)],
-        ),
+        // Home tự chừa đáy; các trang khác được đệm sẵn nên không bị che.
+        children: [_pages.first, for (final page in _pages.skip(1)) _AboveNavBar(page)],
       ),
       floatingActionButton: Platform.isAndroid && index != 1
           ? FloatingActionButton.small(
