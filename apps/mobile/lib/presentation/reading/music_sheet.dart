@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'dart:async';
 
-const _channel = MethodChannel('readscape/music');
+import 'package:flutter/material.dart';
+
+import 'now_playing.dart';
 
 // Mã phím media của Android.
 const _playPause = 85, _next = 87, _previous = 88;
@@ -21,9 +22,77 @@ class _MusicSheet extends StatefulWidget {
 
 class _MusicSheetState extends State<_MusicSheet> {
   String? _error;
+  NowPlaying? _song;
+  bool _denied = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final r = await NowPlaying.read();
+    if (mounted) {
+      setState(() {
+        _song = r.song;
+        _denied = r.denied;
+      });
+    }
+  }
+
+  String _time(int ms) => '${ms ~/ 60000}:${(ms ~/ 1000 % 60).toString().padLeft(2, '0')}';
+
+  List<Widget> _nowPlaying() {
+    final song = _song;
+    if (_denied) {
+      return [
+        const Text('Để hiện tên bài và tiến trình, cần cấp quyền "Truy cập thông báo".'),
+        TextButton(
+          onPressed: () => musicChannel.invokeMethod<void>('access'),
+          child: const Text('Cấp quyền'),
+        ),
+      ];
+    }
+    if (song == null) return const [Text('Chưa có bài nào từ Spotify hoặc YouTube Music.')];
+    final art = song.art;
+    return [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: art == null
+            ? const Icon(Icons.music_note, size: 48)
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.memory(art, width: 52, height: 52, gaplessPlayback: true),
+              ),
+        title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      if (song.duration > 0) ...[
+        LinearProgressIndicator(value: (song.position / song.duration).clamp(0.0, 1.0).toDouble()),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(_time(song.position)),
+          Text(_time(song.duration)),
+        ]),
+      ],
+      Text(
+        song.next == null ? 'App nhạc không cho biết bài kế tiếp.' : 'Tiếp theo: ${song.next}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    ];
+  }
 
   Future<void> _open(String package, String name) async {
-    final ok = await _channel.invokeMethod<bool>('open', package) ?? false;
+    final ok = await musicChannel.invokeMethod<bool>('open', package) ?? false;
     if (!ok && mounted) setState(() => _error = 'Máy chưa cài $name.');
   }
 
@@ -31,13 +100,15 @@ class _MusicSheetState extends State<_MusicSheet> {
         tooltip: tooltip,
         iconSize: 28,
         icon: Icon(icon),
-        onPressed: () => _channel.invokeMethod<void>(method, arg),
+        onPressed: () => musicChannel.invokeMethod<void>(method, arg),
       );
 
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.all(16),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ..._nowPlaying(),
+          const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton(
               onPressed: () => _open('com.spotify.music', 'Spotify'),

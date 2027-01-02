@@ -9,6 +9,7 @@ import '../../domain/models/story.dart';
 import '../../domain/services/stats_calculator.dart';
 import '../theme.dart';
 import '../widgets/soft_glass.dart';
+import 'taste_card.dart';
 
 class StatisticsScreen extends ConsumerStatefulWidget {
   const StatisticsScreen({super.key});
@@ -80,7 +81,13 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
           today: DateTime.now().startOfLocalDay,
         );
         return Scaffold(
-          appBar: AppBar(title: const Text('Thống kê')),
+          appBar: AppBar(title: const Text('Thống kê'), actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const TasteCardScreen())),
+              child: const Text('Thẻ gu đọc'),
+            ),
+          ]),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 140),
             children: [

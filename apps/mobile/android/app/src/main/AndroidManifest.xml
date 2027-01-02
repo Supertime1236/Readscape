@@ -30,6 +30,15 @@
                 android:resource="@xml/resume_widget_info"/>
         </receiver>
         <service
+            android:name=".MediaListener"
+            android:label="Readscape: hiện bài đang phát"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
+        <service
             android:name=".QuickReadOverlayService"
             android:enabled="true"
             android:exported="false"

@@ -1,6 +1,16 @@
 package com.blreading.bl_reading_manager
 
 import android.content.Intent
+import java.io.ByteArrayOutputStream
+import android.webkit.WebView
+import android.view.ViewGroup
+import android.view.View
+import android.os.SystemClock
+import android.media.session.PlaybackState
+import android.media.session.MediaSessionManager
+import android.media.MediaMetadata
+import android.graphics.Bitmap
+import android.content.ComponentName
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -25,6 +35,55 @@ class MainActivity : FlutterActivity() {
     /** Màn đọc đang mở: giữ sáng màn hình và dùng nút âm lượng để cuộn. */
     private var reading = false
     private var readerChannel: MethodChannel? = null
+
+    private fun quietWebViews(view: View) {
+        if (view is WebView) {
+            view.isHapticFeedbackEnabled = false
+            view.setOnLongClickListener { true }
+        } else if (view is ViewGroup) {
+            for (i in 0 until view.childCount) quietWebViews(view.getChildAt(i))
+        }
+    }
+
+    private fun nowPlaying(): Map<String, Any?>? {
+        val manager = getSystemService(MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val sessions = try {
+            manager.getActiveSessions(ComponentName(this, MediaListener::class.java))
+        } catch (e: SecurityException) {
+            return mapOf("denied" to true)
+        }
+        val music = sessions.filter {
+            it.packageName == "com.spotify.music" ||
+                it.packageName == "com.google.android.apps.youtube.music"
+        }
+        val player = music.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: music.firstOrNull() ?: return null
+        val meta = player.metadata ?: return null
+        val state = player.playbackState
+        var position = state?.position ?: 0L
+        if (state?.state == PlaybackState.STATE_PLAYING) {
+            position += ((SystemClock.elapsedRealtime() - state.lastPositionUpdateTime) *
+                state.playbackSpeed).toLong()
+        }
+        val queue = player.queue
+        val index = queue?.indexOfFirst { it.queueId == state?.activeQueueItemId } ?: -1
+        val next = if (index >= 0) queue?.getOrNull(index + 1)?.description?.title?.toString() else null
+        val art = (meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART))?.let { bitmap ->
+            val out = ByteArrayOutputStream()
+            Bitmap.createScaledBitmap(bitmap, 128, 128, true)
+                .compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+        return mapOf(
+            "title" to meta.getString(MediaMetadata.METADATA_KEY_TITLE),
+            "artist" to meta.getString(MediaMetadata.METADATA_KEY_ARTIST),
+            "duration" to meta.getLong(MediaMetadata.METADATA_KEY_DURATION),
+            "position" to position,
+            "next" to next,
+            "art" to art
+        )
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
@@ -84,6 +143,15 @@ class MainActivity : FlutterActivity() {
                             else AudioManager.ADJUST_LOWER,
                             AudioManager.FLAG_SHOW_UI
                         )
+                        result.success(null)
+                    }
+                    "now" -> result.success(nowPlaying())
+                    "access" -> {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        result.success(null)
+                    }
+                    "quiet" -> {
+                        quietWebViews(window.decorView)
                         result.success(null)
                     }
                     else -> result.notImplemented()

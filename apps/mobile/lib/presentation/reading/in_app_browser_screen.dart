@@ -20,7 +20,10 @@ import '../../domain/models/records.dart';
 import '../../domain/models/story.dart';
 import '../../domain/services/offline_service.dart';
 import '../../domain/services/url_import_service.dart';
+import 'emotions.dart';
 import 'music_sheet.dart';
+import 'now_playing.dart';
+import 'reader_strip.dart';
 import 'reader_scripts.dart';
 import 'reading_tone.dart';
 
@@ -540,6 +543,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     final pageUrl = _currentUrl;
     if (pageUrl != null) _lockForResume(pageUrl);
     _js('window.__blrTap=$_tapScroll;$_tapScript');
+    // Tắt rung khi nhấn giữ để lướt.
+    musicChannel.invokeMethod<void>('quiet').catchError((_) {});
   }
 
   /// Chạm nửa dưới màn hình (không trúng link, nút) thì xuống một đoạn.
@@ -547,7 +552,7 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       'document.addEventListener("click",function(e){'
       'if(!window.__blrTap||e.clientY<innerHeight/2||'
       'e.target.closest("a,button,input,select,textarea,label,video,[onclick],[role=button]"))return;'
-      'window.scrollBy({top:innerHeight*0.8,behavior:"smooth"});});}';
+      'window.scrollBy({top:innerHeight*0.55,behavior:"smooth"});});}';
 
   int? _chapterOf(String url) {
     try {
@@ -737,6 +742,8 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
     return (url: raw, chapter: chapter);
   }
 
+  final _askedEmotion = <String>{};
+
   void _onScroll(Map<String, dynamic> m) {
     final y = (m['y'] as num).toDouble();
     final max = (m['max'] as num).toDouble();
@@ -751,6 +758,16 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       if (hide != _barHidden && mounted) setState(() => _setBarHidden(hide));
     }
     if (max <= vh) return; // shorter than two screens: not a chapter body
+    final done = _pageChapter;
+    // Gần cuối chap thì hỏi cảm xúc, mỗi chap một lần.
+    if (done != null && y >= max - vh * 0.3 && _storyImageCount >= 3) {
+      final story = _activeStory.id;
+      if (_askedEmotion.add('$story/$done')) {
+        EmotionStore.load(story).then((all) {
+          if (mounted && !all.containsKey(done)) askEmotion(context, story, done);
+        });
+      }
+    }
     final r = (y / max).clamp(0.0, 1.0).toDouble();
     _scrollRatio = r;
     final saved = _resumeRatio;
@@ -1411,10 +1428,12 @@ class _InAppBrowserScreenState extends ConsumerState<InAppBrowserScreen> {
       child: Scaffold(
       // Slim bar: more room for the page.
       appBar: PreferredSize(
-        preferredSize: Size.fromHeight(_barHidden ? 0 : 48),
+        preferredSize: Size.fromHeight(_barHidden
+            ? (28 - MediaQuery.paddingOf(context).top).clamp(0.0, 28.0).toDouble()
+            : 48),
         // Khi giấu vẫn chừa dải màu dưới thanh trạng thái để trang không chui vào đó.
         child: _barHidden
-            ? ColoredBox(color: scheme.surface, child: const SizedBox.expand())
+            ? ReaderStrip(seconds: _readSeconds)
             : AppBar(
         toolbarHeight: 48,
         leadingWidth: 44,

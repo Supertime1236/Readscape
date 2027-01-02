@@ -291,7 +291,7 @@ const readerPageScript = readerEarlyScript +
     if (pulling && go && fill > 0) {
       // Nhấn ở nửa dưới thì lướt ít hơn 10%.
       var k = fromY > window.innerHeight / 2 ? 0.9 : 1;
-      window.scrollBy({ top: Math.round(fill * 3 * window.innerHeight * k), behavior: 'smooth' });
+      window.scrollBy({ top: Math.round(fill * 5 * window.innerHeight * k), behavior: 'smooth' });
     }
     pulling = false;
     fill = 0;
@@ -310,12 +310,12 @@ const readerPageScript = readerEarlyScript +
       level.style.cssText = 'position:absolute;top:0;width:100%;height:0;background:linear-gradient(#8b5cf6,#ec4899)';
       box.appendChild(level);
       var start = Date.now();
-      // Đầy sau 2 giây = 3 màn hình.
+      // Đầy sau 1,2 giây = 5 màn hình.
       fillIv = setInterval(function () {
-        fill = Math.min(1, (Date.now() - start) / 2000);
+        fill = Math.min(1, (Date.now() - start) / 1200);
         level.style.height = fill * 100 + '%';
       }, 40);
-    }, 300);
+    }, 220);
   }, { passive: true });
   window.addEventListener('touchmove', function (e) {
     var t = e.touches[0];
@@ -330,6 +330,37 @@ const readerPageScript = readerEarlyScript +
   var noCallout = document.createElement('style');
   noCallout.textContent = 'img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}';
   document.documentElement.appendChild(noCallout);
+
+  // ---- ẩn khung quảng cáo theo mẫu, như bộ lọc của trình duyệt chặn quảng cáo --
+  var adCss = null;
+  function cosmetic() {
+    if (window.__blrNoAds || adCss) return;
+    adCss = document.createElement('style');
+    adCss.textContent = [
+      '#tads', '#tadsb', '#tvcap', '[data-text-ad]', '.commercial-unit-mobile-top', // Google
+      '.b_ad', '.b_adTop', '.ad_sc', // Bing
+      '[data-testid="ad"]', '.result--ad', // DuckDuckGo
+      'ins.adsbygoogle', '[id^="div-gpt-ad"]', '[id^="google_ads"]', '[class*="ads-banner"]',
+      '[class*="banner-ads"]', '[class*="banner_ads"]', '[id^="ads-"]', '[class^="ads-"]',
+      '.ads', '.adsbox', '.quangcao', '.quang-cao', '#quangcao', '.banner-qc', '#banner-ads',
+      '[class*="popup-ads"]', '[class*="catfish"]', '[id*="catfish"]',
+      'a[rel~="sponsored"] img', 'iframe[src*="/ads/"]', 'iframe[src*="banner"]'
+    ].join(',') + '{display:none!important}';
+    document.documentElement.appendChild(adCss);
+  }
+  // Ảnh quảng cáo dẫn sang trang khác (cá cược...): ảnh bề ngang lớn nhưng thấp.
+  function hideBanners() {
+    if (window.__blrNoAds) return;
+    Array.prototype.forEach.call(document.querySelectorAll('a[href] img'), function (img) {
+      var a = img.closest('a'), r = img.getBoundingClientRect();
+      if (!a.hostname || a.hostname === location.hostname || r.height < 20) return;
+      if (r.width < window.innerWidth * 0.6 || r.width / r.height < 2.5) return;
+      if (!/nofollow|sponsored/.test(a.rel) && a.target !== '_blank') return;
+      a.style.setProperty('display', 'none', 'important');
+    });
+  }
+  cosmetic();
+  setInterval(hideBanners, 1500);
 
   // ---- lớp quảng cáo che màn hình (div, iframe, video, ảnh động) ------------
   function killOverlays() {

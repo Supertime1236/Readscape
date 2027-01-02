@@ -33,6 +33,19 @@ const adHosts = <String>[
   'monetag.com',
   'popunder.net',
   'clickaine.com',
+  'adservice.google.com.vn',
+  'adtrue.com',
+  'admicro.vn',
+  'eclick.vn',
+  'adnet.vn',
+  'ambientplatform.vn',
+  'novanet.vn',
+  'pubmatic.com',
+  'rubiconproject.com',
+  'criteo.com',
+  'adform.net',
+  'zeydoo.com',
+  'vidoomy.com',
 ];
 
 bool isAdHost(String host) {
