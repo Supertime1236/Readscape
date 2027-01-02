@@ -348,19 +348,48 @@ const readerPageScript = readerEarlyScript +
     ].join(',') + '{display:none!important}';
     document.documentElement.appendChild(adCss);
   }
-  // Ảnh quảng cáo dẫn sang trang khác (cá cược...): ảnh bề ngang lớn nhưng thấp.
+  // Banner cá cược: ảnh dẫn sang trang khác, tên miền/tên ảnh cá cược, khối "Quảng cáo".
+  var BET = /rikvip|\brik|win79|vin88|bomwin|bom-win|sunwin|hitclub|b52|789bet|new88|kubet|fun88|w88|m88|shbet|33win|go88|8xbet|nhacai|casino|nohu|gamebai|game-bai|banca/i;
+  function siteName(h) { return h.replace(/^www\./, '').split('.').slice(-2).join('.'); }
+  function hideAd(el) {
+    if (el.hasAttribute('data-blr-hidden')) return;
+    el.style.setProperty('display', 'none', 'important');
+    el.setAttribute('data-blr-hidden', '1');
+    removed++;
+  }
+  // Trang truyện: ảnh đã nhận là truyện, hoặc ảnh cao và đủ nét.
+  function isPage(img) {
+    return img.classList.contains('blr-story') ||
+      (img.naturalWidth >= 600 && img.naturalHeight > img.naturalWidth * 1.3);
+  }
   function hideBanners() {
     if (window.__blrNoAds) return;
-    Array.prototype.forEach.call(document.querySelectorAll('a[href] img'), function (img) {
-      var a = img.closest('a'), r = img.getBoundingClientRect();
-      if (!a.hostname || a.hostname === location.hostname || r.height < 20) return;
-      if (r.width < window.innerWidth * 0.6 || r.width / r.height < 2.5) return;
-      if (!/nofollow|sponsored/.test(a.rel) && a.target !== '_blank') return;
-      a.style.setProperty('display', 'none', 'important');
+    Array.prototype.forEach.call(document.images, function (img) {
+      if (img.closest('#blr-clean-wrap') || img.classList.contains('blr-story')) return;
+      var a = img.closest('a[href]');
+      var text = [img.getAttribute('src'), img.getAttribute('data-src'), img.alt, a && a.href].join(' ');
+      var away = a && a.hostname &&
+        (siteName(a.hostname) !== siteName(location.hostname) || /\/(go|redirect|out|click|ads?)\//i.test(a.pathname));
+      if (BET.test(text) || (away && !isPage(img))) hideAd(a || img);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('div,p,span,h2,h3,h4,h5,strong,center'), function (el) {
+      if (el.children.length || !/^\s*quảng cáo\s*:?\s*$/i.test(el.textContent)) return;
+      var next = el.nextElementSibling;
+      for (var n = 0; next && n < 6; n++, next = next.nextElementSibling) {
+        if (next.querySelector('img.blr-story,input,textarea') ||
+            Array.prototype.filter.call(next.querySelectorAll('img'), isPage).length >= 2) break;
+        hideAd(next);
+      }
+      hideAd(el);
     });
   }
   cosmetic();
-  setInterval(hideBanners, 1500);
+  setInterval(hideBanners, 1000);
+  // Gỡ ngay khi banner vừa tải xong.
+  document.addEventListener('load', function (e) {
+    if (e.target.tagName === 'IMG') hideBanners();
+  }, true);
+  hideBanners();
 
   // ---- lớp quảng cáo che màn hình (div, iframe, video, ảnh động) ------------
   function killOverlays() {
